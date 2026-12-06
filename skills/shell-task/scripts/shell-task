@@ -81,7 +81,11 @@ RESP=$(curl -s --unix-socket "$SOCK" "$URL" -X POST -H "Content-Type: applicatio
 # saved. The non-zero exit marks the tool call failed, so the save checker
 # does not count it as a write.
 if [ -z "$RESP" ]; then
-  echo "bridge socket unreachable (sandbox?): $SOCK — nothing was done. Retry outside the sandbox." >&2
+  if [ -z "$SHELL_BRIDGE_SOCK" ]; then
+    echo "bridge socket unreachable: $SOCK — nothing was done. SHELL_BRIDGE_SOCK is not set, so this is the default path; set it to the agent's socket (~/.shell/agents/<agent>/bridge.sock), or start the job with shell_pm, which sets it." >&2
+  else
+    echo "bridge socket unreachable (sandbox?): $SOCK — nothing was done. Retry outside the sandbox." >&2
+  fi
   exit 2
 fi
 

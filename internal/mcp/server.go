@@ -65,6 +65,13 @@ nothing, mark it ignore. action=list shows the open ones.
 shell_pm — start, stop, list and inspect background processes.
 CRITICAL: NEVER run long-running processes (servers, watchers) directly via
 Bash — they die with the turn. Always use shell_pm.
+For a long job that ends by itself (a build, a batch, a long agent run),
+start it with notify_on_exit=true: when it exits you get a turn in this chat
+with its exit code and last output lines, and you tell the chat the outcome
+then. Have the job write its result to a file; do not make the job message
+the chat itself, and do not poll it. Leave notify_on_exit off for servers.
+A started process can reach the bridge (shell-relay and the other skill
+scripts work inside it).
 
 shell_tunnel — expose a local port to the internet via a Cloudflare quick tunnel.
 
@@ -146,10 +153,11 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 		Name:        "shell_pm",
 		Description: "Manage background processes. ALWAYS use this instead of running servers/watchers directly via Bash.",
 		InputSchema: schema([]string{"action"}, map[string]map[string]any{
-			"action":  prop("string", "Action: start, stop, list, logs, remove"),
-			"name":    prop("string", "Process name (required for start/stop/logs/remove)"),
-			"command": prop("string", "Shell command to run (required for start)"),
-			"dir":     prop("string", "Working directory (optional, for start)"),
+			"action":         prop("string", "Action: start, stop, list, logs, remove"),
+			"name":           prop("string", "Process name (required for start/stop/logs/remove)"),
+			"command":        prop("string", "Shell command to run (required for start)"),
+			"dir":            prop("string", "Working directory (optional, for start)"),
+			"notify_on_exit": prop("boolean", "For start: when the process exits, give you a turn in this chat with its exit code and last output lines. Use for jobs that finish; leave off for servers."),
 		}),
 	}, func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 		var p struct {
@@ -157,6 +165,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			Name    string `json:"name"`
 			Command string `json:"command"`
 			Dir     string `json:"dir"`
+			Notify  bool   `json:"notify_on_exit"`
 		}
 		if err := unmarshalArgs(req, &p); err != nil {
 			return errResult(err.Error()), nil
@@ -165,11 +174,17 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			p.Action = "list"
 		}
 
+		// The calling session's chat and thread: a started process gets
+		// them in its environment, and notify_on_exit reports there.
+		thread, _ := strconv.ParseInt(os.Getenv("SHELL_MESSAGE_THREAD_ID"), 10, 64)
 		result, err := client.call(ctx, "/pm", map[string]any{
-			"action":  p.Action,
-			"name":    p.Name,
-			"command": p.Command,
-			"dir":     p.Dir,
+			"action":            p.Action,
+			"name":              p.Name,
+			"command":           p.Command,
+			"dir":               p.Dir,
+			"chat_id":           currentChatID(),
+			"message_thread_id": thread,
+			"notify_on_exit":    p.Notify,
 		})
 		if err != nil {
 			return errResult(err.Error()), nil

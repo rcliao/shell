@@ -20,6 +20,10 @@ The daemon writes `~/.shell/mcp.json` and passes `--mcp-config` to Claude CLI.
 
 **NEVER run long-running processes directly via Bash** — always use `shell_pm`.
 
+For a job that finishes, `shell_pm(action="start", …, notify_on_exit=true)` gives
+the agent a turn in the originating chat when the process exits
+(`docs/ARCHITECTURE.md`, Background jobs).
+
 **Web app workflow:**
 1. Write app files
 2. `shell_pm(action="start", name="web", command="node server.js", dir="/path")` — starts in background

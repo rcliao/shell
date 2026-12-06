@@ -854,6 +854,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		PMMgr:      pmMgr,
 		TunnelMgr:  tunnelMgr,
 		BrowserMgr: browserMgr,
+		ResumeTurn: newPMExitResume(bot, br),
 		Store:      st,
 		Memory:     mem,
 		Notify: func(chatID, threadID int64, msg string) {
@@ -1535,6 +1536,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	// Restore active sessions from store
 	d.restoreSessions()
+
+	// shell_pm notify_on_exit reports the previous daemon did not deliver:
+	// jobs its shutdown ended, and exit turns still waiting. After the
+	// restore, which replaces session objects.
+	if d.rpcServer != nil {
+		d.rpcServer.ReportInterruptedPM()
+	}
 
 	// Ensure default heartbeats for existing sessions
 	d.bridge.EnsureDefaultHeartbeats()
