@@ -21,6 +21,7 @@ import (
 
 	pm "github.com/rcliao/shell-pm"
 	tunnel "github.com/rcliao/shell-tunnel"
+	"github.com/rcliao/shell/internal/apps"
 	"github.com/rcliao/shell/internal/bench"
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/browserhandoff"
@@ -56,7 +57,9 @@ type Daemon struct {
 
 	// browser is nil when browser handoffs are disabled. browserIdle closes
 	// a browser session's Chrome after this long unused (0 = never).
-	browser     *browserhandoff.Manager
+	browser *browserhandoff.Manager
+	// apps is nil when agent-hosted apps are disabled or misconfigured.
+	apps        *apps.Manager
 	browserIdle time.Duration
 
 	// pollCancel stops the Telegram long-poller. Handlers are detached from
@@ -190,6 +193,9 @@ func New(cfg config.Config) (*Daemon, error) {
 	toolReg.Register(tool.Tool{Name: "shell_tunnel", Description: "HTTP tunnels", Kind: tool.KindMCP, AllowedTools: []string{"mcp__shell-bridge__shell_tunnel"}})
 	toolReg.Register(tool.Tool{Name: "shell_relay", Description: "Message relay", Kind: tool.KindMCP, AllowedTools: []string{"mcp__shell-bridge__shell_relay"}})
 	toolReg.Register(tool.Tool{Name: "shell_schedule", Description: "Schedules: create, describe, cancel", Kind: tool.KindMCP, AllowedTools: []string{"mcp__shell-bridge__shell_schedule"}})
+	if cfg.Apps.Enabled && checkAppsConfig(cfg.Apps) == nil {
+		toolReg.Register(tool.Tool{Name: "shell_app", Description: "Apps hosted behind the family login", Kind: tool.KindMCP, AllowedTools: []string{"mcp__shell-bridge__shell_app"}})
+	}
 	if cfg.Browser.Enabled {
 		toolReg.Register(tool.Tool{Name: "shell_browser", Description: "Browser handoff / live view", Kind: tool.KindMCP, AllowedTools: []string{"mcp__shell-bridge__shell_browser"}})
 	}
@@ -849,11 +855,20 @@ func New(cfg config.Config) (*Daemon, error) {
 		slog.Info("browser handoffs: enabled", "sessions", browserSessionsDir)
 	}
 
+	// Agent-hosted apps: published to the apps host; nothing listens here.
+	var appsMgr *apps.Manager
+	if cfg.Apps.Enabled {
+		if appsMgr = newAppsManager(cfg.Apps, st, bot, br); appsMgr != nil {
+			slog.Info("apps: enabled", "hostname", cfg.Apps.Hostname, "agent", cfg.Apps.Agent)
+		}
+	}
+
 	rpcSrv := rpc.New(rpc.Config{
 		SocketPath: bridgeSockPath,
 		PMMgr:      pmMgr,
 		TunnelMgr:  tunnelMgr,
 		BrowserMgr: browserMgr,
+		AppsMgr:    appsMgr,
 		ResumeTurn: newPMExitResume(bot, br),
 		Store:      st,
 		Memory:     mem,
@@ -1339,6 +1354,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		pmMgr:     pmMgr,
 		rpcServer: rpcSrv,
 		browser:   browserMgr,
+		apps:      appsMgr,
 		browserIdle: func() time.Duration {
 			if cfg.Browser.IdleCloseMin < 0 {
 				return 0
@@ -1544,6 +1560,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.rpcServer.ReportInterruptedPM()
 	}
 
+	// Agent-hosted apps: report page events the previous daemon left
+	// unreported and start asking the host for new ones. After the restore
+	// for the same reason as above.
+	if d.apps != nil {
+		d.apps.Recover()
+	}
+
 	// Ensure default heartbeats for existing sessions
 	d.bridge.EnsureDefaultHeartbeats()
 
@@ -1653,6 +1676,10 @@ func (d *Daemon) Shutdown() {
 	}
 	if d.tunnelMgr != nil {
 		d.tunnelMgr.StopAll()
+	}
+	if d.apps != nil {
+		// Unreported events stay as rows for the next start.
+		d.apps.Shutdown()
 	}
 	if d.browser != nil {
 		// Leaves open handoffs and their tailnet paths in place; the next
