@@ -146,7 +146,11 @@ func TestPMStopKillsTheJobItself(t *testing.T) {
 	script := filepath.Join(dir, "job.sh")
 	pidFile := filepath.Join(dir, "pid")
 	os.WriteFile(script, []byte("#!/bin/sh\necho $$ > "+pidFile+"\nexec sleep 30\n"), 0o755)
-	pmCall(t, s, PMRequest{Action: "start", Name: "srv", ChatID: 42, Command: script})
+	// The command says exec so the test does not depend on whether this
+	// machine's sh execs the last command of -c by itself (bash as sh does,
+	// some dash versions fork). What is tested is the wrapper: it must add
+	// no process between the manager's sh and the job.
+	pmCall(t, s, PMRequest{Action: "start", Name: "srv", ChatID: 42, Command: "exec " + script})
 	pid, err := strconv.Atoi(strings.TrimSpace(waitFile(t, pidFile)))
 	if err != nil {
 		t.Fatal(err)
