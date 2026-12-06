@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	pm "github.com/rcliao/shell-pm"
@@ -78,6 +80,14 @@ type Server struct {
 	places             Places
 	sharedRoot         string
 	agentName          string
+
+	// resumeTurn gives the agent a turn in a chat; nil disables
+	// notify_on_exit. pmStopped holds names the agent stopped itself, so
+	// their exit is not reported. stopping is set once Stop begins.
+	resumeTurn ResumeTurnFunc
+	pmStopped  sync.Map
+	pmWatchMu  sync.Mutex // guards the pm-watch.json file
+	stopping   atomic.Bool
 }
 
 // KillSessionFunc terminates the live CLI subprocess for a chat (all threads
@@ -128,6 +138,9 @@ type Config struct {
 	// GoalJudge rules on a goal's done claim (docs/DESIGN-AGENT-LOOPS.md
 	// step 3). Nil: every done claim is not met.
 	GoalJudge GoalJudgeFunc
+	// ResumeTurn gives the agent a turn in a chat when a process started
+	// with notify_on_exit ends. Nil disables notify_on_exit.
+	ResumeTurn ResumeTurnFunc
 	// Places creates and manages projects' own places (forum posts or
 	// topics) for project areas. Nil disables --place auto.
 	Places Places
@@ -195,6 +208,7 @@ func New(cfg Config) *Server {
 		quietStart:         cfg.QuietHourStart,
 		quietEnd:           cfg.QuietHourEnd,
 		goalJudge:          cfg.GoalJudge,
+		resumeTurn:         cfg.ResumeTurn,
 	}
 }
 
@@ -281,6 +295,7 @@ func (s *Server) Start() error {
 
 // Stop gracefully shuts down the server.
 func (s *Server) Stop() {
+	s.stopping.Store(true)
 	if s.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -297,6 +312,11 @@ type PMRequest struct {
 	Name    string `json:"name"`    // process name
 	Command string `json:"command"` // shell command (for start)
 	Dir     string `json:"dir"`     // working directory (optional)
+	// ChatID and ThreadID name the chat session that made the call. A started
+	// process gets them in its environment, and NotifyOnExit reports there.
+	ChatID       int64 `json:"chat_id"`
+	ThreadID     int64 `json:"message_thread_id"`
+	NotifyOnExit bool  `json:"notify_on_exit"` // start: give the agent a turn when the process exits
 }
 
 func (s *Server) handlePM(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +342,18 @@ func (s *Server) handlePM(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Action == "" {
 		d.Action = "list"
+	}
+
+	if d.Action == "start" {
+		writeJSON(w, map[string]string{"result": s.pmStart(req)})
+		return
+	}
+	if d.Action == "stop" && d.Name != "" {
+		// The agent ended it on purpose: its exit is not news. Stop waits
+		// for the exit, so the exit hook has consumed the mark by the time
+		// Execute returns; the Delete covers a stop that was refused.
+		s.pmStopped.Store(d.Name, struct{}{})
+		defer s.pmStopped.Delete(d.Name)
 	}
 
 	// Use Background context: PM processes outlive the HTTP request.

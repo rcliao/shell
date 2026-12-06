@@ -103,7 +103,7 @@ natively through the MCP protocol — no Bash intermediary.
 ```
 Claude CLI ──MCP stdio──► shell mcp ──HTTP──► bridge RPC (Unix socket)
                                               │
-  shell_pm     → POST /pm     → pmMgr.Start/Stop/List
+  shell_pm     → POST /pm     → pmMgr.Start/Stop/List (start: chat env for the child; notify_on_exit → exit turn)
   shell_tunnel → POST /tunnel → tunnelMgr.Start/Stop/List
   shell_relay  → POST /relay  → bot.SendText/SendPhoto + bridge session
   shell_browser → POST /browser → browserMgr.Open/Cancel/Status (when "browser.enabled")
@@ -284,6 +284,43 @@ Reply delivery: a reply is only recorded answered once it has landed.
   retry of a failed reply a duplicate and report it delivered.
 - Dead connections: the Discord REST client (`restClient`) sends HTTP/2 health pings, so a connection that died
   in a network blip is replaced within about 25s rather than timing out every send until restart.
+
+## Background jobs (`shell_pm` exit reports)
+
+An agent runs long work as a process under `shell_pm`. Two things make such a
+job report back to the chat it came from (`internal/rpc/pm.go`,
+`internal/daemon/pmnotify.go`):
+
+1. **Chat environment.** The MCP tool sends the calling session's chat and
+   thread with every `/pm` call. A started process gets `SHELL_BRIDGE_SOCK`,
+   `SHELL_CHAT_ID` and `SHELL_MESSAGE_THREAD_ID`, the same variables a Claude
+   child gets, so skill scripts work inside it. The process manager has no
+   per-process environment, so the command is wrapped as
+   `exec env VAR=… sh -c '<command>'`; `exec` keeps the process chain the same,
+   so a stop still kills the job itself.
+2. **`notify_on_exit`.** With `shell_pm(action="start", …,
+   notify_on_exit=true)` the agent gets a turn when the process exits: a
+   synthetic turn (`[Background process "name" exited: …]`, sender `pm-exit`)
+   in the chat and real thread that started it, carrying the exit code, the
+   run time and the last 20 output lines. The agent writes what the chat
+   reads; a `[noop]` reply posts nothing.
+
+Delivery rules:
+
+- A busy session is waited out for up to 50 minutes. If the turn still cannot
+  run, or fails, the chat gets one plain line with the process name and exit
+  status. An exit is never silent.
+- A process the agent stops with `shell_pm stop` is not reported.
+- A daemon restart ends every managed process and no turn can run during
+  shutdown. Each running `notify_on_exit` process has a row in
+  `<agent home>/pm-watch.json`; rows left at the next start are reported as
+  `[Background process "name" did not finish: the shell daemon restarted …]`.
+- When a process exits, its row becomes a pending report that holds the exit
+  turn, and is removed only after the turn is delivered. A restart while the
+  turn waits on a busy session delivers it at the next start.
+
+Not covered: the job's cost is in no ledger, and the process list itself is
+still in memory (`docs/SPIKE-BACKGROUND-JOBS.md`, option B).
 
 ## Browser handoffs
 

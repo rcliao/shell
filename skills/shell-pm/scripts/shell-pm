@@ -10,6 +10,7 @@ ACTION=""
 NAME=""
 CMD=""
 DIR=""
+NOTIFY="false"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -17,6 +18,7 @@ while [ $# -gt 0 ]; do
     --name) NAME="$2"; shift 2 ;;
     --cmd)  CMD="$2"; shift 2 ;;
     --dir)  DIR="$2"; shift 2 ;;
+    --notify-on-exit) NOTIFY="true"; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -26,7 +28,7 @@ if [ -z "$ACTION" ]; then
 fi
 
 BODY=$(cat <<EOF
-{"action":"$ACTION","name":"$NAME","command":"$CMD","dir":"$DIR"}
+{"action":"$ACTION","name":"$NAME","command":"$CMD","dir":"$DIR","chat_id":${SHELL_CHAT_ID:-0},"message_thread_id":${SHELL_MESSAGE_THREAD_ID:-0},"notify_on_exit":$NOTIFY}
 EOF
 )
 
