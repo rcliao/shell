@@ -347,6 +347,7 @@ const (
 	selfBot    = "500000000000000001"
 	peerBot    = "500000000000000002"
 	linkedUser = "300000000000000001"
+	memberUser = "300000000000000002" // linked by Discord id alone, role member
 	strangerID = "300000000000000009"
 	dmChan     = "200000000000000003" // linked to Telegram DM 42
 	groupChan  = "200000000000000001" // linked to Telegram group -100200300
@@ -380,7 +381,7 @@ func newHarnessWithReactions(t *testing.T, reply string, reactions map[string]st
 	api.channels[groupChan] = &discordgo.Channel{ID: groupChan, Type: discordgo.ChannelTypeGuildText}
 	api.channels["200000000000000013"] = &discordgo.Channel{ID: "200000000000000013", Type: discordgo.ChannelTypeGuildText, GuildID: "200000000000000900"}
 	addr := NewAddresses(config.DiscordConfig{
-		Users: map[string]int64{linkedUser: 42},
+		Users: map[string]config.DiscordUser{linkedUser: {ID: 42, Role: "owner"}, memberUser: {Label: "Sam", Role: "member"}},
 		Chats: map[string]config.DiscordChatLink{
 			dmChan:    {ChatID: 42},
 			groupChan: {ChatID: -100200300},
@@ -395,7 +396,7 @@ func newHarnessWithReactions(t *testing.T, reply string, reactions map[string]st
 			Aliases: []string{"pika"}, PeerAliases: []string{"umbreon"},
 			GroupMode: "autonomous", UserLabels: map[int64]string{42: "The Owner"},
 		},
-		Authorize: func(userID, chatID int64, isGroup bool) bool { return userID == 42 },
+		Authorize: func(userID, chatID int64, isGroup bool) bool { return userID == 42 || addr.Native(userID) },
 	})
 	b.handler.selfID = selfBot
 	return &harness{api: api, agent: agent, bot: b, br: br}

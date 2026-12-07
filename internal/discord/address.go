@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/rcliao/shell/internal/config"
 )
@@ -44,7 +45,8 @@ type Target struct {
 type Addresses struct {
 	chats      map[string]Conv // discord channel/thread id → linked conv
 	reverse    map[Conv]string // linked conv → discord channel/thread id
-	users      map[string]int64
+	users      map[string]Person
+	native     map[int64]bool   // people whose id is their Discord id (no Telegram account)
 	guilds     map[string]int64 // discord server id → the chat its channels join
 	guildChats map[int64]bool
 }
@@ -56,7 +58,8 @@ func NewAddresses(cfg config.DiscordConfig) *Addresses {
 	a := &Addresses{
 		chats:      map[string]Conv{},
 		reverse:    map[Conv]string{},
-		users:      map[string]int64{},
+		users:      map[string]Person{},
+		native:     map[int64]bool{},
 		guilds:     map[string]int64{},
 		guildChats: map[int64]bool{},
 	}
@@ -82,12 +85,31 @@ func NewAddresses(cfg config.DiscordConfig) *Addresses {
 		a.guilds[id] = g.ChatID
 		a.guildChats[g.ChatID] = true
 	}
-	for id, tg := range cfg.Users {
-		if _, err := parseSnowflake(id); err != nil {
+	for id, u := range cfg.Users {
+		flake, err := parseSnowflake(id)
+		if err != nil {
 			slog.Warn("discord: user link skipped", "discord_id", id, "error", err)
 			continue
 		}
-		a.users[id] = tg
+		if !u.Valid() {
+			slog.Warn("discord: user link skipped: want a non-zero id, or a record with only id, label and role", "discord_id", id)
+			continue
+		}
+		if u.ID >= snowflakeFloor || u.ID < 0 {
+			slog.Warn("discord: user link skipped: id is not a Telegram user id; leave it out to use the Discord id", "discord_id", id)
+			continue
+		}
+		if r := u.Role; r != "" && !config.ValidDiscordRole(strings.ToLower(strings.TrimSpace(r))) {
+			slog.Warn("discord: unknown role, treating as member", "discord_id", id, "role", r)
+		}
+		p := Person{ID: u.ID, Label: u.Label, Role: u.EffectiveRole()}
+		if p.ID == 0 {
+			// No Telegram account: the Discord id is the person's id. It
+			// is above the snowflake floor, so it cannot meet a Telegram id.
+			p.ID = flake
+			a.native[flake] = true
+		}
+		a.users[id] = p
 	}
 	return a
 }
@@ -98,11 +120,34 @@ func (a *Addresses) Counts() (chats, users, guilds int) {
 	return len(a.chats), len(a.users), len(a.guilds)
 }
 
-// User returns the Telegram user id linked to a Discord user.
-func (a *Addresses) User(discordUserID string) (int64, bool) {
-	id, ok := a.users[discordUserID]
-	return id, ok
+// Person is a linked Discord user: their stable id inside the bridge, the
+// name to call them by ("" when config gives none) and their role.
+type Person struct {
+	ID    int64
+	Label string
+	Role  string
 }
+
+// Owner reports whether the person may use owner-only commands.
+func (p Person) Owner() bool { return p.Role == config.DiscordRoleOwner }
+
+// User returns the stable id linked to a Discord user: their Telegram user
+// id, or their Discord id when they have no Telegram account.
+func (a *Addresses) User(discordUserID string) (int64, bool) {
+	p, ok := a.users[discordUserID]
+	return p.ID, ok
+}
+
+// Person returns the linked person behind a Discord user id.
+func (a *Addresses) Person(discordUserID string) (Person, bool) {
+	p, ok := a.users[discordUserID]
+	return p, ok
+}
+
+// Native reports whether a stable id belongs to a person linked by their
+// Discord id alone. Such a person is in no Telegram allowlist: being linked
+// by the owner is what admits them.
+func (a *Addresses) Native(userID int64) bool { return a.native[userID] }
 
 // Inbound resolves where a Discord message lives.
 //

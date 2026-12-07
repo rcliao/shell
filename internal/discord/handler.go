@@ -181,6 +181,11 @@ func (h *Handler) HandleMessage(ctx context.Context, m *discordgo.Message) {
 	}
 
 	if strings.HasPrefix(text, "/") && len(m.Attachments) == 0 {
+		if cmd := commandName(text); !h.mayRun(m.Author.ID, cmd) {
+			slog.Info("discord: owner-only command refused", "cmd", cmd, "user_id", userID)
+			h.reply(w.channelID, ownerOnlyNotice(cmd))
+			return
+		}
 		h.handleCommand(ctx, w, text)
 		return
 	}
@@ -593,6 +598,9 @@ func (h *Handler) stripSelfMention(s string) string {
 // label is the [From: ...] name: the configured label for the linked person,
 // else their Discord display name.
 func (h *Handler) label(userID int64, u *discordgo.User) string {
+	if p, ok := h.addr.Person(u.ID); ok && p.Label != "" {
+		return p.Label
+	}
 	if l := h.agent.UserLabels[userID]; l != "" {
 		return l
 	}
