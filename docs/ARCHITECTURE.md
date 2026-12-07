@@ -261,6 +261,14 @@ memory namespace, schedule and lane keys on them. Discord maps onto them in `int
   conversation — the Telegram chat it replaces — so history carries over. `discord.users` maps a Discord
   user to the person's Telegram user id; labels, canonical ids, the allowlist and the rate limiter apply
   unchanged.
+- **People and roles** (`internal/config/discord_user.go`, `internal/discord/roles.go`): a `discord.users`
+  value is either that bare Telegram id (an owner, as before) or a record `{"id", "label", "role"}`. With no
+  `id` the person's Discord id is their stable id, so someone with no Telegram account can be linked; the
+  owner's link admits them, since no Telegram allowlist knows them. Roles are `owner` and `member`. A member
+  may chat, steer, stop, answer a question and regenerate, but not run the owner-only commands (`/new`, `/pm`,
+  `/tunnel`, `/agent`, `/personality`, `/skills`, `/heartbeat`), typed or as slash commands. A record with no role, or an
+  unknown one, is a member; a bare 0, or a record with an unknown field, links nobody. `shell discord link <discord id> [--id N] [--label L] [--role owner|member]` writes the
+  entry into every agent's config (backup beside each file); a restart applies it.
 - **Server-joined** (`discord.guilds`): in a mapped server, any unlinked channel, forum, thread or post
   becomes `(server's chat, +own snowflake)` — a topic of the family chat, with no config edit.
 - **Derived** (unlinked, unmapped server): DM channel → `+snowflake`, guild channel → `−snowflake` (keeps "negative =

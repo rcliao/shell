@@ -64,12 +64,23 @@ Put the same `users` and the same group-channel links in **both** agents' `confi
 and agent-to-agent hand-offs rely on both agents agreeing on those ids. DM links differ per agent, because each
 bot has its own DM channel with each person. Both entries map to the same Telegram DM chat id.
 
+A person is either a bare Telegram user id (an owner) or a record with a `label` and a `role`
+(`owner` or `member`; add `"id": <telegram user id>` if they have one). A member can chat, steer,
+stop and regenerate, but cannot run `/new` or the operator commands. Rather than editing every
+agent's config by hand:
+
+```bash
+shell discord link <discord user id> --label <name> --role member
+shell multi restart
+```
+
 ```json
 "discord": {
   "enabled": true,
   "token_env": "PIKAMINI_DISCORD_BOT_TOKEN",
   "users": {
-    "<discord user id>": <telegram user id>
+    "<discord user id>": <telegram user id>,
+    "<discord user id>": { "label": "<name>", "role": "member" }
   },
   "chats": {
     "<family channel id>": { "chat_id": <telegram family group id>, "thread_id": 0 },

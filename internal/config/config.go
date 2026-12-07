@@ -309,10 +309,11 @@ type TelegramConfig struct {
 type DiscordConfig struct {
 	Enabled  bool   `json:"enabled"`
 	TokenEnv string `json:"token_env"` // secret/env name holding the bot token
-	// Users maps a Discord user id to the Telegram user id the same person
-	// already has, so labels, canonical names, the allowlist and memory
-	// provenance carry over. An unlinked author is not answered.
-	Users map[string]int64 `json:"users"`
+	// Users maps a Discord user id to the person it is (discord_user.go):
+	// the Telegram user id they already have, so labels, canonical names,
+	// the allowlist and memory provenance carry over, or a record with a
+	// label and a role. An unlinked author is not answered.
+	Users map[string]DiscordUser `json:"users"`
 	// Chats maps a Discord channel or thread id to the internal conversation
 	// it takes over — the Telegram chat (and topic) it replaces. Both agents
 	// must carry the same map.

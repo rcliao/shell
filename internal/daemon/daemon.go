@@ -550,8 +550,8 @@ func New(cfg config.Config) (*Daemon, error) {
 	var discordPeers *discord.Peers
 	if cfg.Discord.Enabled {
 		byName := map[string]string{}
-		for dcID, tgID := range cfg.Discord.Users {
-			if canon := cfg.Telegram.UserCanonical[strconv.FormatInt(tgID, 10)]; canon != "" {
+		for dcID, u := range cfg.Discord.Users {
+			if canon := cfg.Telegram.UserCanonical[strconv.FormatInt(u.ID, 10)]; u.ID != 0 && canon != "" {
 				byName[canon] = dcID
 			}
 		}
@@ -777,6 +777,11 @@ func New(cfg config.Config) (*Daemon, error) {
 				UserLabels:           userLabels,
 			},
 			Authorize: func(userID, chatID int64, isGroup bool) bool {
+				if addr.Native(userID) {
+					// Linked by Discord id alone: no Telegram allowlist
+					// knows them, and the owner's link is the admission.
+					return true
+				}
 				return auth.Check(telegram.SenderInfo{UserID: userID, ChatID: chatID, IsGroup: isGroup}) == telegram.AuthAllowed
 			},
 		})

@@ -20,7 +20,7 @@ const (
 
 func testAddresses() *Addresses {
 	return NewAddresses(config.DiscordConfig{
-		Users: map[string]int64{"300000000000000001": 42, "7": 99},
+		Users: map[string]config.DiscordUser{"300000000000000001": {ID: 42, Role: "owner"}, "7": {ID: 99, Role: "owner"}},
 		Chats: map[string]config.DiscordChatLink{
 			familyChannel: {ChatID: tgGroup},
 			topicThread:   {ChatID: tgGroup, ThreadID: 12},

@@ -82,7 +82,7 @@ No new tables and no migration. Ids:
   "discord": {
     "enabled": true,
     "token_env": "PIKAMINI_DISCORD_TOKEN",
-    "users": { "<discord user id>": <telegram user id> },
+    "users": { "<discord user id>": <telegram user id> },   // or {"id", "label", "role"}: ARCHITECTURE.md, People and roles
     "chats": { "<discord channel or thread id>": { "chat_id": <internal chat id>, "thread_id": 0 } }
   }
   ```

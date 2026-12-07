@@ -100,6 +100,11 @@ func (h *Handler) handleSlash(ctx context.Context, i *discordgo.Interaction) {
 		h.answerSlash(i, "Sorry, you can't use that here.")
 		return
 	}
+	if !h.mayRun(user.ID, data.Name) {
+		slog.Info("discord: owner-only command refused", "cmd", data.Name, "user_id", userID)
+		h.answerSlash(i, ownerOnlyNotice(data.Name))
+		return
+	}
 	var args []string
 	for _, o := range data.Options {
 		if o.Type == discordgo.ApplicationCommandOptionString {
