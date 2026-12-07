@@ -256,6 +256,51 @@ type fakeAgent struct {
 	mu    sync.Mutex
 	reply string
 	turns []process.AgentRequest
+
+	// Steer and stop tests: a turn that stays in flight until released.
+	// started is closed when the turn begins; the turn then waits for
+	// release (finish normally) or an interrupt (return what it has).
+	hold         bool
+	early        string // text emitted before the turn waits
+	started      chan struct{}
+	release      chan struct{}
+	stopCh       chan struct{}
+	injected     []string
+	interrupts   int
+	injectErr    error
+	interruptErr error
+	// busyFirst refuses the first send as a busy session.
+	busyFirst bool
+	// stopIgnored accepts an interrupt that changes nothing: the turn was
+	// already finishing.
+	stopIgnored bool
+}
+
+func (a *fakeAgent) holdTurns() {
+	a.hold, a.started, a.release, a.stopCh = true, make(chan struct{}), make(chan struct{}), make(chan struct{})
+}
+
+func (a *fakeAgent) InjectUserText(_ process.SessionKey, text string) (time.Duration, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.injectErr != nil {
+		return 0, a.injectErr
+	}
+	a.injected = append(a.injected, text)
+	return 0, nil
+}
+
+func (a *fakeAgent) Interrupt(process.SessionKey) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.interruptErr != nil {
+		return a.interruptErr
+	}
+	a.interrupts++
+	if !a.stopIgnored {
+		close(a.stopCh)
+	}
+	return nil
 }
 
 func (a *fakeAgent) Send(ctx context.Context, req process.AgentRequest, on process.StreamFunc) (process.SendResult, error) {
@@ -269,7 +314,28 @@ func (a *fakeAgent) SendEvents(ctx context.Context, req process.AgentRequest, em
 	a.mu.Lock()
 	a.turns = append(a.turns, req)
 	reply := a.reply
+	hold := a.hold && len(a.turns) == 1 // only the first turn is held
+	busy := a.busyFirst && len(a.turns) == 1
 	a.mu.Unlock()
+	if busy {
+		// The session is taken by someone else's turn (a scheduled or peer
+		// turn): nothing of this caller's is running.
+		return process.SendResult{}, process.ErrSessionBusy
+	}
+	if emit != nil {
+		emit(process.TurnStarted{})
+	}
+	if hold {
+		if a.early != "" && emit != nil {
+			emit(process.TextDelta{Text: a.early})
+		}
+		close(a.started)
+		select {
+		case <-a.release:
+		case <-a.stopCh:
+			return process.SendResult{Text: a.early, SessionID: "sess-1", StopReason: process.StopCancelled}, nil
+		}
+	}
 	if emit != nil {
 		emit(process.TextDelta{Text: reply})
 	}

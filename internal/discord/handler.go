@@ -68,21 +68,32 @@ type Handler struct {
 
 	locksMu sync.Mutex
 	locks   map[Conv]*sync.Mutex
+
+	// Steer and stop (steer.go).
+	steer       bool
+	stop        bool
+	steerMinAge time.Duration
+	turnsMu     sync.Mutex
+	turns       map[Conv]*liveTurn
 }
 
 func newHandler(a api, b *Bot, opts Options) *Handler {
 	h := &Handler{
-		api:       a,
-		bot:       b,
-		addr:      opts.Addresses,
-		bridge:    opts.Bridge,
-		agent:     opts.Agent,
-		authorize: opts.Authorize,
-		voice:     progress.New(opts.ProgressPhrasesPath),
-		buttons:   opts.ReplyButtons,
-		choices:   opts.AnswerButtons,
-		http:      &http.Client{Timeout: 60 * time.Second},
-		locks:     map[Conv]*sync.Mutex{},
+		api:         a,
+		bot:         b,
+		addr:        opts.Addresses,
+		bridge:      opts.Bridge,
+		agent:       opts.Agent,
+		authorize:   opts.Authorize,
+		voice:       progress.New(opts.ProgressPhrasesPath),
+		buttons:     opts.ReplyButtons,
+		choices:     opts.AnswerButtons,
+		http:        &http.Client{Timeout: 60 * time.Second},
+		locks:       map[Conv]*sync.Mutex{},
+		steer:       opts.Steer,
+		stop:        opts.StopButton,
+		steerMinAge: steerMinTurnAge,
+		turns:       map[Conv]*liveTurn{},
 	}
 	for i, a := range h.agent.Aliases {
 		h.agent.Aliases[i] = strings.ToLower(a)
@@ -213,6 +224,13 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 
 	mu := h.lock(w.conv)
 	if !mu.TryLock() {
+		// A turn is running here. A plain message may join it instead of
+		// waiting behind it (steer.go); media needs a turn of its own.
+		if len(images) == 0 && len(pdfs) == 0 && h.trySteer(w, msgID, text, sender) {
+			status("📨")
+			h.complete(chat, msgID)
+			return
+		}
 		status("🕐")
 		mu.Lock()
 	}
@@ -226,6 +244,7 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 		Content:         h.voice.Thinking(0),
 		Reference:       &discordgo.MessageReference{MessageID: m.ID, ChannelID: w.channelID},
 		AllowedMentions: noPings(),
+		Components:      h.stopRow(),
 	})
 	if err != nil {
 		slog.Error("discord: placeholder failed — turn stays pending for replay", "error", err, "chat_id", chat)
@@ -236,12 +255,17 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 	}
 	stopTyping := h.typing(w.channelID)
 	defer stopTyping()
+	h.beginTurn(w.conv, placeholder.ID)
+	defer h.endTurn(w.conv)
 
 	s := newStreamer(h.api, w.channelID, placeholder.ID, h.voice)
 	s.render = h.bot.render
 	onEvent := func(ev process.StreamEvent) {
 		switch e := ev.(type) {
+		case process.TurnStarted:
+			h.markRunning(w.conv)
 		case process.TextDelta:
+			h.markAnswering(w.conv)
 			s.append(e.Text)
 		case process.ToolStarted:
 			s.setTool(e.Name)
@@ -252,10 +276,22 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 	turnCtx := bridge.WithTelegramMsgID(ctx, msgID)
 	resp, err := h.sendWithBusyRetry(turnCtx, chat, thread, text, sender, images, pdfs, onEvent)
 	firstVisible := s.close()
+	// Stopped on request: keep what was written and say who stopped it.
+	// Whether it stopped is the runtime's word, not the button's: a press
+	// can lose the race with a turn that was already finishing.
+	stopped := err == nil && resp.Stopped
+	if stopped {
+		by := h.stoppedBy(w.conv)
+		if by == "" {
+			by = "request"
+		}
+		resp.Text = stoppedText(resp.Text, by)
+	}
 
 	if err != nil {
 		slog.Error("discord: turn failed", "error", err, "chat_id", chat)
 		status("❌")
+		h.clearStop(w.channelID, placeholder.ID)
 		msg := "Sorry, that didn't go through. Please try again."
 		if errors.Is(err, context.DeadlineExceeded) {
 			msg = "That took too long and timed out. Please try again, or ask for something smaller."
@@ -318,7 +354,12 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 		return
 	}
 	if len(botIDs) > 0 {
-		h.addComponents(w.channelID, botIDs[len(botIDs)-1], h.finalComponents(choices))
+		rows := h.finalComponents(choices)
+		if len(rows) == 0 && h.stop && itoa(botIDs[0]) == placeholder.ID {
+			// The reply is the placeholder, edited: take its Stop button off.
+			rows = []discordgo.MessageComponent{}
+		}
+		h.addComponents(w.channelID, botIDs[len(botIDs)-1], rows)
 	}
 	for _, id := range botIDs {
 		if err := h.bridge.SaveMessageMap(chat, thread, msgID, id, text, response); err != nil {
@@ -336,7 +377,9 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 	slog.Info("discord: turn done", "chat_id", chat, "thread_id", thread,
 		"first_visible_s", fv.Seconds(), "total_s", total.Seconds(), "chunks", len(botIDs))
 
-	if looksLikeQuestion(response) {
+	if stopped {
+		status("⏹")
+	} else if looksLikeQuestion(response) {
 		status("🤔")
 	} else {
 		status("✅")

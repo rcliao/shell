@@ -52,7 +52,8 @@ Legend:
 | Typing indicator | dead code | ✅ | Discord is better |
 | Busy retry, empty-DM retry, pending-turn ledger | ✅ | ✅ | Shared bridge |
 | Coalesce queued messages from one sender | ✅ on | ❌ | Rare: about 1 in 30 days |
-| Absorb into the active turn | umbreonmini only | ❌ | About 15 since July |
+| Absorb into the active turn | umbreonmini only | ✅ `discord.steer` | From anyone in the conversation, not only the same sender. Off by default |
+| Stop a running turn | ➖ | ✅ `discord.stop_button` | Keeps the session and what was written. Off by default |
 | Friendly errors | ✅ | 🟡 | Two generic messages |
 | End-to-end timing | ✅ | 🟡 | Receive lag is recorded as 0 |
 

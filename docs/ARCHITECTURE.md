@@ -283,6 +283,23 @@ joins by starting. The directory is used three ways:
   does not. Until every configured peer has announced itself, any bot mention still counts.
 - A replied-to message from a peer is quoted as "<name> (a fellow agent)"; from any other bot, "(a bot)".
 
+Steer and stop (`internal/discord/steer.go`), each behind a config switch that is off by default:
+- **Steer** (`discord.steer`): a text message that arrives while a turn runs in the same conversation is folded
+  into that turn (`bridge.InjectFollowUp`) instead of waiting for a turn of its own. Anyone linked may steer,
+  not only whoever started the turn. It is refused, and the message waits as before, when the turn is younger
+  than 20 s, when its reply has started, when the message carries media, or when the runtime says no (no tool
+  running, one message already folded in). The steering message is marked 📨.
+- **Stop** (`discord.stop_button`): the placeholder carries a Stop button. A press by a linked person calls
+  `bridge.InterruptTurn`, which sends the CLI its `interrupt` control request. The turn ends through its normal
+  result, marked `StopCancelled`; the session is kept. The reply keeps what was written and ends with
+  "⏹ Stopped by <name>." A stopped turn is never retried and hands nothing to a peer. A press on an older
+  placeholder stops nothing.
+- Both act only on a turn the runtime has taken (`process.TurnStarted`). While the handler waits behind a busy
+  session (a scheduled or peer turn), nothing of this person's is running, and Stop and steer are refused.
+  Whether a turn was stopped is read from its result (`AgentResponse.Stopped`), never from the button press.
+- The bridge records which session each conversation's running turn is in (`activeTurnKeys`), because a lane's
+  turn runs in the lane's session, not the conversation's.
+
 Reply delivery: a reply is only recorded answered once it has landed.
 - Live Discord turn: the final edit of the placeholder is retried (2s, 5s, 10s). If it still fails, the reply
   goes out as a new message (retried 5s, 15s, 30s, 60s). If that fails too, the turn is abandoned back to the
@@ -1045,7 +1062,7 @@ value; `shell-secrets doctor` covers the store itself.
 ```json
 {
   "telegram": { "token_env", "allowed_users", "reaction_map" },
-  "discord": { "enabled", "token_env", "users", "chats", "guilds" },
+  "discord": { "enabled", "token_env", "users", "chats", "guilds", "steer", "stop_button" },
   "claude": { "binary", "model", "model_routing": { "conversation", "heartbeat", "heartbeat_deep", "compaction", "chat_models": { "<chat_id>": "<model>" } }, "timeout", "max_sessions", "work_dir", "allowed_tools", "disallowed_tools", "setting_sources" },
   "store": { "db_path" },
   "memory": { "enabled", "db_path", "budget", "profiles", "chat_profiles" },

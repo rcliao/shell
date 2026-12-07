@@ -308,3 +308,53 @@ func TestLineScannerLongLinesAndUnterminatedTail(t *testing.T) {
 		t.Fatalf("lines = %v, want %v", got, want)
 	}
 }
+
+// A stop requested mid-turn: the CLI ends the turn with an error-shaped
+// result. That result must come back marked as cancelled, not as a failure,
+// and must never be taken for a broken resume and run again.
+func TestPersistentInterruptedTurnComesBackCancelled(t *testing.T) {
+	f := newFakeCLI(t)
+	f.emit(`{"type":"system","subtype":"init","session_id":"s1"}`)
+	started := make(chan struct{}, 1)
+	done := make(chan SendResult, 1)
+	go func() {
+		r, _ := f.proc.sendMessage(context.Background(), AgentRequest{ChatID: 42, Text: "hi"}, func(ev StreamEvent) {
+			if _, ok := ev.(TurnStarted); ok {
+				started <- struct{}{}
+			}
+		})
+		done <- r
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("TurnStarted was never emitted")
+	}
+	if err := f.proc.interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	// The order the real CLI uses (checked 2026-12-06): its own "interrupted"
+	// user line first, then the result. The user line must not leave a turn
+	// open behind the result, or the next send would wait forever.
+	f.emit(`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`)
+	f.emit(`{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":2}`)
+	r := waitResult(t, done)
+	if r.StopReason != StopCancelled {
+		t.Fatalf("stop reason = %q, want cancelled", r.StopReason)
+	}
+	if looksLikeFailedResume(r) {
+		t.Fatal("a stopped turn would be run again as a failed resume")
+	}
+
+	// The same shape without a stop is still a failed resume, and the next
+	// turn on the process does not inherit the stop.
+	if !looksLikeFailedResume(SendResult{StopReason: StopError}) {
+		t.Fatal("an empty result nobody asked to stop must still be retried")
+	}
+	go func() { r, _ := f.send(context.Background()); done <- r }()
+	time.Sleep(50 * time.Millisecond)
+	f.turn("hello")
+	if r := waitResult(t, done); r.StopReason == StopCancelled || r.Text != "hello" {
+		t.Fatalf("next turn: %+v", r)
+	}
+}

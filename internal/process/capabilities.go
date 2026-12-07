@@ -24,6 +24,9 @@ type Capabilities struct {
 	// Injection replaces the Injector type assertion: whether a message can be
 	// folded into a turn already running (V2-H46 absorb).
 	Injection bool
+	// Interrupt reports whether a running turn can be stopped while the
+	// session is kept (Interrupter).
+	Interrupt bool
 	// Models lists selectable model identifiers, empty when the runtime offers
 	// only whatever it was configured with. Deliberately advisory: the CLI
 	// accepts any string it is handed, so this documents intent rather than
@@ -42,6 +45,7 @@ func (m *Manager) Capabilities() Capabilities {
 		PDFs:      true,
 		Streaming: true,
 		Injection: true,
+		Interrupt: true,
 		Models:    nil, // the CLI takes any --model string; nothing to enumerate
 	}
 }

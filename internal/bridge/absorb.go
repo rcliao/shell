@@ -3,6 +3,7 @@ package bridge
 import (
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/rcliao/shell/internal/process"
@@ -54,4 +55,69 @@ func (b *Bridge) InjectFollowUp(chatID, threadID int64, text, senderName string)
 		}
 	}
 	return age, nil
+}
+
+// activeTurnKeys remembers which session each conversation's running turn is
+// in. A conversation is (chat, real thread); its turn may run in another
+// session: a lane has its own. Steering or stopping "the turn in this
+// channel" has to reach that session, and only the turn path knows which it
+// chose. Used for stopping; steering keeps to the conversation's own session,
+// as the Telegram handler always has.
+type activeTurnKeys struct {
+	mu   sync.Mutex
+	keys map[process.SessionKey]process.SessionKey // conversation → session
+}
+
+// note records the session a conversation's turn runs in and returns the
+// function that forgets it when the turn ends.
+func (a *activeTurnKeys) note(chatID, threadID int64, session process.SessionKey) func() {
+	conv := process.SessionKey{ChatID: chatID, ThreadID: threadID}
+	a.mu.Lock()
+	if a.keys == nil {
+		a.keys = map[process.SessionKey]process.SessionKey{}
+	}
+	if _, taken := a.keys[conv]; taken {
+		// Another turn is already running in this conversation (a scheduled
+		// or peer turn beside a person's). The first one keeps the entry: it
+		// is the one a Stop button was shown for.
+		a.mu.Unlock()
+		return func() {}
+	}
+	a.keys[conv] = session
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		if a.keys[conv] == session {
+			delete(a.keys, conv)
+		}
+		a.mu.Unlock()
+	}
+}
+
+// key returns the session of the conversation's running turn, or the
+// conversation's own session when no turn is recorded.
+func (a *activeTurnKeys) key(chatID, threadID int64) process.SessionKey {
+	conv := process.SessionKey{ChatID: chatID, ThreadID: threadID}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if k, ok := a.keys[conv]; ok {
+		return k
+	}
+	return conv
+}
+
+// InterruptTurn stops the turn running in a conversation and keeps its
+// session. The turn then returns to whoever started it with the text it had
+// produced so far; that caller decides what to show. The error says why
+// nothing was stopped (no turn in flight, or a runtime that cannot).
+func (b *Bridge) InterruptTurn(chatID, threadID int64) error {
+	agent := b.resolveAgent(chatID)
+	if !agent.Capabilities().Interrupt {
+		return fmt.Errorf("agent does not support stopping a turn")
+	}
+	in, ok := agent.(process.Interrupter)
+	if !ok {
+		return fmt.Errorf("agent declares interrupt support but does not implement it")
+	}
+	return in.Interrupt(b.activeTurns.key(chatID, threadID))
 }

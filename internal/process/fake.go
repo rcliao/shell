@@ -189,7 +189,16 @@ func (f *Fake) InjectUserText(SessionKey, string) (time.Duration, error) {
 	return 0, nil
 }
 
+// Interrupt makes Fake satisfy Interrupter when Caps.Interrupt is set.
+func (f *Fake) Interrupt(SessionKey) error {
+	if !f.Caps.Interrupt {
+		return fmt.Errorf("fake: interrupt not supported")
+	}
+	return nil
+}
+
 var (
-	_ Agent    = (*Fake)(nil)
-	_ Injector = (*Fake)(nil)
+	_ Agent       = (*Fake)(nil)
+	_ Injector    = (*Fake)(nil)
+	_ Interrupter = (*Fake)(nil)
 )

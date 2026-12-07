@@ -565,6 +565,10 @@ func (p *persistentProc) sendMessage(ctx context.Context, req AgentRequest, emit
 		abandon()
 		return SendResult{}, fmt.Errorf("send user message: %w", err)
 	}
+	p.turn.markSent()
+	if emit != nil {
+		emit(TurnStarted{})
+	}
 
 	select {
 	case result := <-waiter:
@@ -573,6 +577,11 @@ func (p *persistentProc) sendMessage(ctx context.Context, req AgentRequest, emit
 			p.turn.mu.Lock()
 			p.sessionID = result.SessionID
 			p.turn.mu.Unlock()
+		}
+		if p.turn.wasInterrupted() {
+			// The CLI reports a stopped turn as error_during_execution. It
+			// did not fail: someone asked for it to stop.
+			result.StopReason = StopCancelled
 		}
 		return result, nil
 	case <-p.pumpDone:
