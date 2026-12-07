@@ -991,7 +991,12 @@ shares. An agent's own change publishes the field it changed; a person's rename,
 tag change, close, reopen or delete of a post reaches it through Discord thread
 events (`internal/discord/threads.go`); each agent's row is refreshed from it
 after an event and before a turn in the thread, and an agent with no row for a
-recorded post gets one without `project join`. The weekly
+recorded post gets one without `project join`.
+**Task threads** (part 6): `project thread` opens a thread under a first
+message in a text channel (`discord.Bot.OpenTaskThread`), an ordinary topic
+with its own session; `project create … --from-thread` promotes it to a post
+(link back, pointer forward, thread closed). A quiet project with a record is
+listed in the weekly review for one agent, once (`project.ClaimEndAsk`). The weekly
 review lists the agent's areas and its active projects that have no area,
 so it can propose homes; a new area needs a person's yes, a post does not.
 

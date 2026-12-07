@@ -1332,6 +1332,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		wireReview(sched, reviewDeps{
 			store:       st,
 			agentName:   reviewAgent,
+			sharedRoot:  sharedRootFor(cfg),
 			ownerChatID: cfg.Agent.OwnerChatID,
 			ownerEval: func(since, until time.Time) string {
 				r, err := bench.OwnerEval(cfg.Store.DBPath, reviewAgent, since, until)

@@ -78,6 +78,63 @@ func (b *Bot) ArchiveThread(threadID int64) error {
 	return err
 }
 
+// OpenTaskThread starts a thread in the channel that is (chatID,
+// parentThread): it posts text there and opens the thread under that
+// message, so the channel shows where the conversation went. The thread is
+// an ordinary topic of the chat, with its own session.
+func (b *Bot) OpenTaskThread(chatID, parentThread int64, title, text string) (int64, error) {
+	channel, err := b.target(chatID, parentThread)
+	if err != nil {
+		return 0, err
+	}
+	parent, err := b.api.Channel(channel)
+	if err != nil {
+		return 0, fmt.Errorf("discord: channel %s: %w", channel, err)
+	}
+	if parent.Type != discordgo.ChannelTypeGuildText && parent.Type != discordgo.ChannelTypeGuildNews {
+		return 0, fmt.Errorf("discord: a thread can only be opened in a text channel, not inside a thread, post or DM")
+	}
+	text = b.renderWithin(text)
+	m, err := b.api.Send(channel, &discordgo.MessageSend{Content: text, AllowedMentions: noPings()})
+	if err != nil {
+		return 0, fmt.Errorf("discord: thread starter: %w", err)
+	}
+	th, err := b.api.StartMessageThread(channel, m.ID, &discordgo.ThreadStart{
+		Name: truncateRunes(title, maxThreadName), AutoArchiveDuration: 10080,
+	})
+	if err != nil {
+		// Do not leave a starter that points nowhere.
+		_ = b.api.Delete(channel, m.ID)
+		return 0, fmt.Errorf("discord: open thread: %w", err)
+	}
+	return strconv.ParseInt(th.ID, 10, 64)
+}
+
+// TaskThread reports whether threadID is a thread under a text channel of
+// chatID: what OpenTaskThread makes, and people make by hand. A forum post,
+// a channel, a DM or a thread of another chat is refused.
+func (b *Bot) TaskThread(chatID, threadID int64) error {
+	th, err := b.api.Channel(strconv.FormatInt(threadID, 10))
+	if err != nil {
+		return fmt.Errorf("discord: thread %d: %w", threadID, err)
+	}
+	if th.Type != discordgo.ChannelTypeGuildPublicThread || th.ParentID == "" {
+		return fmt.Errorf("%d is not a thread", threadID)
+	}
+	parent, err := b.api.Channel(th.ParentID)
+	if err != nil {
+		return fmt.Errorf("discord: channel %s: %w", th.ParentID, err)
+	}
+	if parent.Type != discordgo.ChannelTypeGuildText && parent.Type != discordgo.ChannelTypeGuildNews {
+		return fmt.Errorf("%d is a forum post, not a thread under a text channel", threadID)
+	}
+	conv, err := b.handler.addr.Inbound(th.ID, th.ParentID, th.GuildID, false)
+	if err != nil || conv.ChatID != chatID {
+		return fmt.Errorf("thread %d is not in this chat", threadID)
+	}
+	return nil
+}
+
 // forumTagIDs maps tag names to the forum's tag ids, adding the missing ones
 // to the forum (that needs Manage Channels). Names compare exactly, after the
 // same truncation Discord would apply.

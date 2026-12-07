@@ -75,6 +75,27 @@ func (p daemonPlaces) EditSummary(chatID, threadID, msgID int64, ref, text strin
 	return p.dc.EditIn(threadID, msgID, text)
 }
 
+func (p daemonPlaces) OpenThread(chatID, parentThread int64, title, text string) (int64, error) {
+	if p.dc == nil {
+		return 0, fmt.Errorf("opening a thread needs Discord")
+	}
+	return p.dc.OpenTaskThread(chatID, parentThread, title, text)
+}
+
+func (p daemonPlaces) TaskThread(chatID, threadID int64) error {
+	if p.dc == nil {
+		return fmt.Errorf("threads need Discord")
+	}
+	return p.dc.TaskThread(chatID, threadID)
+}
+
+func (p daemonPlaces) Say(chatID, threadID int64, text string) error {
+	if p.dc == nil {
+		return fmt.Errorf("posting in a thread needs Discord")
+	}
+	return p.dc.SendReply(chatID, threadID, text)
+}
+
 // sharedRootFor is where docs both agents share live: beside the shared
 // group transcript (~/.shell/shared by default), which both agents already
 // agree on.

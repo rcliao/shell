@@ -37,6 +37,8 @@ type api interface {
 	Channel(channelID string) (*discordgo.Channel, error)
 	// StartForumThread creates a forum post (places.go).
 	StartForumThread(forumID string, t *discordgo.ThreadStart, m *discordgo.MessageSend) (*discordgo.Channel, error)
+	// StartMessageThread opens a thread under a message (places.go).
+	StartMessageThread(channelID, messageID string, t *discordgo.ThreadStart) (*discordgo.Channel, error)
 	// EditChannel edits a channel, thread or post: tags, archived (places.go).
 	EditChannel(channelID string, e *discordgo.ChannelEdit) (*discordgo.Channel, error)
 	// Area places (places.go): list and create a server's channels, and list
@@ -657,6 +659,10 @@ func (a sessionAPI) Unpin(ch, id string) error { return a.s.ChannelMessageUnpin(
 func (a sessionAPI) StartForumThread(forum string, t *discordgo.ThreadStart, m *discordgo.MessageSend) (*discordgo.Channel, error) {
 	return a.s.ForumThreadStartComplex(forum, t, m)
 }
+func (a sessionAPI) StartMessageThread(channelID, messageID string, t *discordgo.ThreadStart) (*discordgo.Channel, error) {
+	return a.s.MessageThreadStartComplex(channelID, messageID, t)
+}
+
 func (a sessionAPI) EditChannel(id string, e *discordgo.ChannelEdit) (*discordgo.Channel, error) {
 	return a.s.ChannelEditComplex(id, e)
 }

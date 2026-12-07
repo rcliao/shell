@@ -52,6 +52,10 @@ type ProjectRequest struct {
 	Area     string `json:"area"`
 	Place    string `json:"place"`
 	Stage    string `json:"stage"`
+	// FromThread (create with place auto): the task thread this project
+	// grew out of. The new post links back to it, and the thread gets a
+	// pointer to the post and is closed (part 6).
+	FromThread int64 `json:"from_thread"`
 	// place=new (areas): the area's channel and forum names (default: the
 	// title, and title + "-projects") and the forum's stage tags.
 	ChannelName string   `json:"channel_name"`
@@ -150,8 +154,10 @@ func (s *Server) handleProject(w http.ResponseWriter, r *http.Request) {
 		s.projectJoin(w, req)
 	case "take":
 		s.projectTake(w, req)
+	case "thread":
+		s.projectThread(w, req)
 	default:
-		writeError(w, http.StatusBadRequest, "action must be create, get, list, status, stage, move, join, take, doc-read, doc-write, or set-instructions")
+		writeError(w, http.StatusBadRequest, "action must be create, get, list, status, stage, move, join, take, thread, doc-read, doc-write, or set-instructions")
 	}
 }
 
@@ -314,9 +320,36 @@ func (s *Server) projectCreate(w http.ResponseWriter, req ProjectRequest) {
 	// with place=auto retries.
 	placeJoined := false
 	if req.Place == "auto" {
-		if thread, joined, warn := s.createPlace(p, area, req.Content); warn != "" {
+		content := req.Content
+		if req.FromThread != 0 {
+			// from_thread ends with a thread being closed, so it must be
+			// a task thread of this chat: never a project's post, a
+			// channel, or anything in another chat.
+			err := fmt.Errorf("no platform bot")
+			if s.places != nil {
+				err = s.places.TaskThread(p.ChatID, req.FromThread)
+			}
+			if err == nil && s.ownRowOn(p.ChatID, req.FromThread) != nil {
+				err = fmt.Errorf("it is a project's own thread")
+			}
+			if err != nil {
+				resp["thread_warning"] = fmt.Sprintf("from-thread %d ignored (%v): nothing was linked or closed", req.FromThread, err)
+				req.FromThread = 0
+			}
+		}
+		if req.FromThread >= recordFloor {
+			content = strings.TrimSpace(content + fmt.Sprintf("\n\nContinued from <#%d>.", req.FromThread))
+		}
+		if thread, joined, warn := s.createPlace(p, area, content); warn != "" {
 			resp["place_warning"] = warn
 		} else {
+			if req.FromThread >= recordFloor && thread != req.FromThread {
+				if warn := s.retireThread(p.ChatID, req.FromThread, thread); warn != "" {
+					resp["thread_warning"] = warn
+				} else {
+					resp["thread_closed"] = req.FromThread
+				}
+			}
 			p.MessageThreadID = thread
 			resp["message_thread_id"] = thread
 			resp["place_created"] = !joined

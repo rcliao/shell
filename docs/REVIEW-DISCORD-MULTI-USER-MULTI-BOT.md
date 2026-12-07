@@ -277,7 +277,7 @@ for each. Docs (`ARCHITECTURE.md`, the design doc touched) change in the same pu
 | 2 ✅ | Steer and stop (branch `discord-steer-stop`; switches `discord.steer`, `discord.stop_button`) | U4 | A follow-up during a turn joins it (port of Telegram absorb); a Stop button on the placeholder interrupts the turn and posts who stopped it. Handler tests with the fake API |
 | 3 ✅ | People and roles (branch `discord-roles`; two roles, owner and member; choice buttons and regenerate stay open to members) | U2, U3, U6 | `discord.users` accepts a person record with a role; old numeric values still load; operator commands, `/new` and regenerate check the role; a choice button checks who was asked; `shell discord link` writes both agents' configs. Config and handler tests |
 | 4 ✅ | Shared project record and thread events (branch `discord-project-record`; `docs/DESIGN-PROJECT-AREAS.md` part 5) | T-A, T-B | Record file written and read under the doc lock; rows refresh from it; thread create, update and delete handled. Tests: second agent gets a row with no join; rename, re-tag, close and reopen reach both rows |
-| 5 | Task threads and end of life | T-C, T-D | An agent can open a thread under a message and promote it to a post; the weekly review lists quiet projects and one ask sets the status |
+| 5 ✅ | Task threads and end of life (branch `discord-task-threads`; `docs/DESIGN-PROJECT-AREAS.md` part 6) | T-C, T-D | An agent can open a thread under a message and promote it to a post; the weekly review lists quiet projects and one ask sets the status |
 
 Out of scope: the silence gate, Telegram changes beyond keeping it working, per-person credentials, spend
 limits, and letting bots trigger each other from Discord messages.

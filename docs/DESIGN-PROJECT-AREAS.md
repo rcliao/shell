@@ -446,6 +446,38 @@ Discord's own timer and is ignored; `project status archived` still works. A ren
 are not replayed; the next event or turn in the post catches the row up from the record, but a change no
 running agent heard is not in the record.
 
+## Part 6: task threads, and asking once whether a project is finished
+
+Built 2026-12-06 (review: `docs/REVIEW-DISCORD-MULTI-USER-MULTI-BOT.md`, gaps T3 and T4).
+
+**Task threads.** A long request in a busy channel had nowhere to go: an agent could open a forum post for a
+project, but not a plain thread.
+
+- `project thread --title <t> [--content <first message>] [--thread <channel id>]` (RPC action `thread`):
+  the bot posts a first message in the chat's main channel, or the named channel, and opens a thread under it
+  (`discord.Bot.OpenTaskThread`). The thread is an ordinary topic of the chat with its own session. Only a
+  text channel can hold one. If Discord refuses the thread, the first message is removed.
+- Promoting a thread to a project: `project create … --area <a> --place auto --from-thread <thread id>`.
+  Discord cannot move a thread into a forum, so the post's first message ends with "Continued from <#thread>",
+  the thread gets "This is now a project: continue in <#post>", and the thread is closed. A failure to close
+  is a warning; the post already exists. `from_thread` must be a thread under a text channel of the project's
+  chat that is no project's own thread (`Places.TaskThread`); anything else is ignored with a warning, so it
+  can never close a project's post.
+- When to open one is the agent's call, guided by the skill: on request, or when a request will clearly take
+  many turns.
+
+**Asked once.** The weekly review already listed projects in an area with no human activity for 3 weeks, to
+every agent, every week. Now a project that has a shared record is listed for one agent, once
+(`project.ClaimEndAsk`): the record keeps `end_asked_at` and `end_asked_by`, and the project is not listed
+again until a person has been active in it since. The agent asks in the post whether it is finished, paused
+or still going, and sets status and stage from the answer. Nothing is archived without an answer.
+
+**Not done.** Shell does not offer a thread by itself when a turn runs long, and does not track task threads
+to suggest promotion after a few days; both are left to the agent. The ask is claimed when the review lists
+the project, so an agent that then does not ask will not be reminded; the claiming agent keeps the claim for a
+day, so a review that fails and is retried lists it again. A closed thread reopens when anyone writes in it,
+so promoting from inside the thread leaves it open until Discord's own timer closes it.
+
 ## Evidence
 
 - `store.Project` today has no parent or kind. `MessageThreadID` is

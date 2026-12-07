@@ -210,7 +210,7 @@ func TestStaleEvidence(t *testing.T) {
 	st.CreateProject(store.Project{Slug: "idle", Title: "Idle trip", ChatID: -100200300, Area: "travel", Stage: "planning", MessageThreadID: 900000000000000011, LastHumanActivityAt: &old})
 	st.CreateProject(store.Project{Slug: "live", Title: "Live trip", ChatID: -100200300, Area: "travel", LastHumanActivityAt: &fresh})
 	st.CreateProject(store.Project{Slug: "loose", Title: "Loose", ChatID: -100200300, LastHumanActivityAt: &old})
-	got := staleEvidence(st, nil, now)
+	got := staleEvidence(st, nil, now, nil)
 	if !strings.Contains(got, "- idle — Idle trip (area travel, stage planning, last human activity") || !strings.Contains(got, "post <#900000000000000011>") {
 		t.Fatalf("stale = %q", got)
 	}
@@ -240,7 +240,7 @@ func TestStaleEvidenceCountsPostTalk(t *testing.T) {
 	if err := st.LogMessage(sess.ID, "user", "book the hotel?"); err != nil {
 		t.Fatal(err)
 	}
-	if got := staleEvidence(st, nil, time.Now()); got != "" {
+	if got := staleEvidence(st, nil, time.Now(), nil); got != "" {
 		t.Fatalf("a project with talk in its post was listed stale: %q", got)
 	}
 }

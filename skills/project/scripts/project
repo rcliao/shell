@@ -14,6 +14,8 @@ usage() {
   echo "       project move <slug> --area <area slug> [--stage <stage> --place auto --content <first message>]" >&2
   echo "       project stage <slug> --stage <stage>" >&2
   echo "       project archive <slug>" >&2
+  echo "       project thread --title <title> [--content <first message>] [--thread <channel id>]   (open a thread for a long request)" >&2
+  echo "       project create ... --area <area> --place auto --from-thread <thread id>   (turn a thread into a project post; the thread is closed)" >&2
   echo "       project take <slug>   (become the owner of a doc you share with the other agent)" >&2
   echo "       project list [--chat <id>]" >&2
   echo "       project get <slug>" >&2
@@ -48,6 +50,7 @@ CHANNEL_NAME=""
 FORUM_NAME=""
 TAGS=""
 CONFIRM_SHRINK=""
+FROM_THREAD=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -71,6 +74,7 @@ while [ $# -gt 0 ]; do
     --channel-name) CHANNEL_NAME="$2"; shift 2 ;;
     --forum-name)   FORUM_NAME="$2"; shift 2 ;;
     --tags)         TAGS="$2"; shift 2 ;;
+    --from-thread)  FROM_THREAD="$2"; shift 2 ;;
     --confirm-shrink) CONFIRM_SHRINK=1; shift ;;
     --*)            echo "unknown arg: $1" >&2; usage ;;
     *)              SLUG="$1"; shift ;;
@@ -102,7 +106,7 @@ case "$VERB" in
       EXPORT_REF="$EXPORT_REF" DOC_PATH="$DOC_PATH" INSTRUCTIONS="$INSTRUCTIONS" \
       LANG_CODE="$LANG_CODE" CADENCE="$CADENCE" KIND="$KIND" PLACE_REF="$PLACE_REF" \
       AREA="$AREA" PLACE="$PLACE" STAGE="$STAGE" CONTENT="$CONTENT" \
-      CHANNEL_NAME="$CHANNEL_NAME" FORUM_NAME="$FORUM_NAME" TAGS="$TAGS" python3 -c "
+      CHANNEL_NAME="$CHANNEL_NAME" FORUM_NAME="$FORUM_NAME" TAGS="$TAGS" FROM_THREAD="$FROM_THREAD" python3 -c "
 import json, os
 d = {'action': 'create', 'title': os.environ['TITLE'], 'chat_id': int(os.environ['CHAT_ID'] or 0)}
 for k in ('kind', 'place_ref', 'area', 'place', 'stage', 'content', 'channel_name', 'forum_name'):
@@ -110,6 +114,7 @@ for k in ('kind', 'place_ref', 'area', 'place', 'stage', 'content', 'channel_nam
 if os.environ['TAGS']: d['tags'] = [t.strip() for t in os.environ['TAGS'].split(',') if t.strip()]
 if os.environ['EMOJI']: d['emoji'] = os.environ['EMOJI']
 if os.environ['THREAD']: d['message_thread_id'] = int(os.environ['THREAD'])
+if os.environ.get('FROM_THREAD'): d['from_thread'] = int(os.environ['FROM_THREAD'])
 if os.environ['EXPORT_REF']: d['export_ref'] = os.environ['EXPORT_REF']
 if os.environ['DOC_PATH']: d['doc_path'] = os.environ['DOC_PATH']
 if os.environ['INSTRUCTIONS']: d['instructions'] = os.environ['INSTRUCTIONS']
@@ -136,6 +141,8 @@ if r.get('message_thread_id'): print(f\"  thread: {r['message_thread_id']}\" + (
 if r.get('channel_mention'): print(f\"  channel: {r['channel_mention']}  forum: {r.get('forum_mention','')}\" + (' (created now)' if r.get('places_created') else ' (already existed)'))
 if r.get('warning'): print(f\"  WARNING: {r['warning']}\")
 if r.get('place_warning'): print(f\"  PLACE NOT CREATED: {r['place_warning']}\")
+if r.get('thread_closed'): print(f\"  thread <#{r['thread_closed']}> now points to the post and is closed. Write nothing more in it: any message reopens it. Run this from outside the thread when you can\")
+if r.get('thread_warning'): print(f\"  WARNING: {r['thread_warning']}\")
 " 2>/dev/null || printf '%s\n' "$RESP"
     ;;
 
@@ -194,6 +201,26 @@ if r.get('message_thread_id'): print(f\"  thread: {r['message_thread_id']}\" + (
 if r.get('channel_mention'): print(f\"  channel: {r['channel_mention']}  forum: {r.get('forum_mention','')}\" + (' (created now)' if r.get('places_created') else ' (already existed)'))
 if r.get('warning'): print(f\"  WARNING: {r['warning']}\")
 if r.get('place_warning'): print(f\"  PLACE NOT CREATED: {r['place_warning']}\")
+" 2>/dev/null || printf '%s\n' "$RESP"
+    ;;
+
+  thread)
+    if [ -z "$TITLE" ]; then
+      echo "thread requires --title" >&2
+      exit 1
+    fi
+    BODY=$(TITLE="$TITLE" CHAT_ID="$CHAT_ID" THREAD="$THREAD" CONTENT="$CONTENT" python3 -c "
+import json, os
+d = {'action': 'thread', 'title': os.environ['TITLE'], 'chat_id': int(os.environ['CHAT_ID'] or 0)}
+if os.environ['THREAD']: d['message_thread_id'] = int(os.environ['THREAD'])
+if os.environ['CONTENT']: d['content'] = os.environ['CONTENT']
+print(json.dumps(d))
+")
+    post "$BODY"
+    printf '%s\n' "$RESP" | python3 -c "
+import sys, json
+r = json.load(sys.stdin)
+print(r.get('result') or r)
 " 2>/dev/null || printf '%s\n' "$RESP"
     ;;
 
