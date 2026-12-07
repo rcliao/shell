@@ -34,7 +34,7 @@ func NewMentions(byName map[string]string) *Mentions {
 	}
 	// Longest first, so "@alexko" (if it existed) is not read as "@alex".
 	sort.Slice(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
-	re := regexp.MustCompile(`(?i)(^|[^\w@])@(` + strings.Join(names, "|") + `)\b`)
+	re := regexp.MustCompile(`(?i)(^|[^\w@/])@(` + strings.Join(names, "|") + `)\b`)
 	return &Mentions{ids: ids, re: re}
 }
 
@@ -121,8 +121,9 @@ func splitCode(text string) []string {
 }
 
 // PlatformNote is the environment-prompt line telling the agent how Discord
-// renders what it writes. names are the people it can notify.
-func PlatformNote(names []string, answerButtons bool) string {
+// renders what it writes. names are the people it can notify; peers are the
+// fellow agents it can hand off to.
+func PlatformNote(names, peers []string, answerButtons bool) string {
 	var sb strings.Builder
 	sb.WriteString("- **Where the family reads you:** Discord. It renders Markdown (headings, bold, lists, links, code blocks; tables appear as a code block). ")
 	if len(names) > 0 {
@@ -134,6 +135,16 @@ func PlatformNote(names []string, answerButtons bool) string {
 			sb.WriteString("`@" + n + "`")
 		}
 		sb.WriteString("; it becomes a real mention that pings their phone. Use it in reminders and scheduled messages for someone; don't mention people otherwise. ")
+	}
+	if len(peers) > 0 {
+		sb.WriteString("When you hand something to a fellow agent, address them as ")
+		for i, n := range peers {
+			if i > 0 {
+				sb.WriteString(" or ")
+			}
+			sb.WriteString("`@" + n + "`")
+		}
+		sb.WriteString(": it shows as a real mention, so the family can see who you asked, and their answer appears as a reply to your message. ")
 	}
 	sb.WriteString("To show a place, listing, restaurant or project as a card (title link, picture, a few facts), add a fenced block with language `card` holding JSON: `{\"title\", \"url\", \"description\", \"image\", \"thumbnail\", \"fields\": [{\"name\", \"value\", \"inline\"}], \"footer\"}` (links must be http/https; up to 10 cards per reply) — it appears as a rich card under your text. Use cards for things worth scanning, not for ordinary answers. ")
 	if answerButtons {

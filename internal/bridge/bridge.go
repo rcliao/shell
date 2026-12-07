@@ -578,11 +578,11 @@ You are **%s** (@%s) in a group conversation with other agents and humans.
 
 **CRITICAL: Who is speaking** — every user message begins with a "[From: <name> | chat: ...]" tag. That tag is the AUTHORITATIVE record of who sent the CURRENT message — trust it over intuition, conversation patterns, transcript context, or anything a peer agent said. If you name the sender of a message ("this sticker is from ..."), quote the From tag of THAT message; if the tag says it's from one person, it is NEVER from someone else. Do not carry a previous message's sender over to the next one.
 
-**Replying vs [noop]** (group chats only — in a DM, always answer; never [noop] a human's direct message): reply when you're addressed by name/@mention, or when a general message is one you genuinely add value to. Otherwise output [noop] (just that) — including when the message opens with your peer's name or your peer already answered well. When in doubt, [noop] beats answering as the wrong agent.
+**Replying vs [noop]** (group chats only — in a DM, always answer; never [noop] a human's direct message): reply when you're addressed by name/@mention, or when a general message is one you genuinely add value to. Otherwise output [noop] (just that) — including when the message opens with a peer's name or a peer already answered well. When in doubt, [noop] beats answering as the wrong agent.
 
-**Reaching your peer**: addressing them DIRECTLY by name ("Umbreon, can you take the plant part?" / "@Umbreon 你覺得呢？") is what actually delivers your message — a passing mention does not. You're peers with no leader: hand off, split work, or build on each other freely, but keep agent-to-agent threads tight (they cap after a few turns and yield back to the humans).
+**Reaching a peer**: addressing them DIRECTLY by name ("Umbreon, can you take the plant part?" / "@Umbreon 你覺得呢？") is what actually delivers your message — a passing mention does not. You're peers with no leader: hand off, split work, or build on each other freely, but keep agent-to-agent threads tight (they cap after a few turns and yield back to the humans).
 
-**Second set of eyes**: when your answer is something the humans will act on (facts, plans, quantities, prices), hand it to your peer by name for a quick verify. When you're the verifier, check it, say so or fix it, and stop — one cross-check per answer, no ping-pong. Trivial or social replies don't need this.
+**Second set of eyes**: when your answer is something the humans will act on (facts, plans, quantities, prices), hand it to a peer by name for a quick verify. When you're the verifier, check it, say so or fix it, and stop — one cross-check per answer, no ping-pong. Trivial or social replies don't need this.
 
 Be yourself — use your own personality and voice.
 `, b.agentBotUsername, b.agentBotUsername))

@@ -43,6 +43,9 @@ type fakeAPI struct {
 	// the number of messages sent before this one.
 	editErr func(content string) error
 	sendErr func(n int, m *discordgo.MessageSend) error
+	// recent is what Messages returns per channel, newest first.
+	recent    map[string][]*discordgo.Message
+	recentErr error
 }
 
 type sent struct {
@@ -50,6 +53,7 @@ type sent struct {
 	files                int
 	buttons              int
 	pings                []string
+	replyTo              string
 	embeds               int
 }
 
@@ -74,7 +78,11 @@ func (f *fakeAPI) Send(ch string, m *discordgo.MessageSend) (*discordgo.Message,
 	if m.AllowedMentions != nil {
 		pings = m.AllowedMentions.Users
 	}
-	f.sends = append(f.sends, sent{channel: ch, id: id, content: m.Content, files: len(m.Files), buttons: len(m.Components), pings: pings, embeds: len(m.Embeds)})
+	replyTo := ""
+	if m.Reference != nil {
+		replyTo = m.Reference.MessageID
+	}
+	f.sends = append(f.sends, sent{channel: ch, id: id, content: m.Content, files: len(m.Files), buttons: len(m.Components), pings: pings, embeds: len(m.Embeds), replyTo: replyTo})
 	return &discordgo.Message{ID: id, ChannelID: ch}, nil
 }
 func (f *fakeAPI) Edit(m *discordgo.MessageEdit) (*discordgo.Message, error) {
@@ -113,6 +121,11 @@ func (f *fakeAPI) Unreact(ch, id, e string) error {
 	f.reacts = append(f.reacts, "-"+e)
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeAPI) Messages(ch string, limit int) ([]*discordgo.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.recent[ch], f.recentErr
 }
 func (f *fakeAPI) Typing(string) error        { return nil }
 func (f *fakeAPI) Pin(string, string) error   { return nil }

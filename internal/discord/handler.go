@@ -160,7 +160,7 @@ func (h *Handler) HandleMessage(ctx context.Context, m *discordgo.Message) {
 
 	if isGroup {
 		// Record what a person said before deciding whether to answer: a
-		// message for the other agent is still something this one observed.
+		// message for another agent is still something this one observed.
 		// Local time, like every other transcript row: Discord timestamps are UTC,
 		// and a UTC human row sorts hours after the agents' replies to it.
 		h.bridge.RecordHumanMessage(w.conv.ChatID, w.conv.ThreadID, msgID, m.Timestamp.Local(), sender, transcriptText(m))
@@ -238,7 +238,7 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 	defer stopTyping()
 
 	s := newStreamer(h.api, w.channelID, placeholder.ID, h.voice)
-	s.render = h.bot.mentions.Render
+	s.render = h.bot.render
 	onEvent := func(ev process.StreamEvent) {
 		switch e := ev.(type) {
 		case process.TextDelta:
@@ -464,7 +464,13 @@ func (h *Handler) withReplyContext(m *discordgo.Message, text string) string {
 	case ref.Author.ID == h.selfID:
 		who = "your earlier message"
 	case ref.Author.Bot:
-		who = ref.Author.Username + " (the other agent)"
+		// A fellow agent is named as the family names it; any other bot is
+		// just a bot, not a peer to hand work to.
+		if name, ok := h.bot.peers.Name(ref.Author.ID); ok {
+			who = name + " (a fellow agent)"
+		} else {
+			who = ref.Author.Username + " (a bot)"
+		}
 	default:
 		if id, ok := h.addr.User(ref.Author.ID); ok {
 			who = h.label(id, ref.Author)
@@ -486,7 +492,9 @@ func (h *Handler) shouldHandleGroup(m *discordgo.Message, text string) bool {
 		if u.ID == h.selfID {
 			return true
 		}
-		if u.Bot {
+		// Only a fellow agent's mention means "not for me": a mention of a
+		// music or utility bot says nothing about who should answer.
+		if u.Bot && h.bot.peers.YieldsTo(u.ID) {
 			mentionsPeer = true
 		}
 	}
@@ -664,6 +672,8 @@ func (h *Handler) deliverReply(channelID, placeholderID, shown string) ([]int, e
 		sendDelays = h.sendRetry
 	}
 	body, embeds := extractCards(shown)
+	// Converted before it is measured: a mention is longer than "@name".
+	body, _ = h.bot.render(body)
 	if len([]rune(fenceTables(body))) <= maxMessageLen && len(embeds) <= maxEmbedsPerMessage {
 		err := retry("final edit", editDelays, func() error {
 			return h.editFinal(channelID, placeholderID, fenceTables(body), embeds)
@@ -702,7 +712,7 @@ func (h *Handler) editFinal(channelID, messageID, text string, embeds []*discord
 	if len(embeds) == 0 {
 		return h.editText(channelID, messageID, text)
 	}
-	content, _ := h.bot.mentions.Render(truncateRunes(text, maxMessageLen))
+	content := h.bot.renderWithin(text)
 	if _, err := h.api.Edit(&discordgo.MessageEdit{ID: messageID, Channel: channelID, Content: &content,
 		Embeds: &embeds, AllowedMentions: noPings()}); err != nil {
 		slog.Warn("discord: final edit with cards failed", "error", err, "message", messageID)
@@ -714,7 +724,7 @@ func (h *Handler) editFinal(channelID, messageID, text string, embeds []*discord
 func (h *Handler) editText(channelID, messageID, text string) error {
 	// Edits never notify on Discord, so a reply's "@name" shows as a mention
 	// without pinging — the person is already in the conversation.
-	content, _ := h.bot.mentions.Render(truncateRunes(text, maxMessageLen))
+	content := h.bot.renderWithin(text)
 	if _, err := h.api.Edit(&discordgo.MessageEdit{ID: messageID, Channel: channelID, Content: &content, AllowedMentions: noPings()}); err != nil {
 		slog.Warn("discord: edit failed", "error", err, "message", messageID)
 		return err
@@ -1089,6 +1099,7 @@ func (s *streamer) loop(every time.Duration) {
 			view := streamView(hideCards(cur), maxMessageLen)
 			if s.render != nil {
 				view, _ = s.render(view)
+				view = truncateRunes(view, maxMessageLen)
 			}
 			if err := s.edit(view); err != nil {
 				slog.Debug("discord: streaming edit failed", "error", err)

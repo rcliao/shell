@@ -16,7 +16,7 @@ never re-derive an id.
   `doc-write` prints `Doc <slug> committed: rev <hash>`. Without that line
   nothing was saved — say so and retry. Never invent a rev.
 - `doc-write` replaces the whole doc: `doc-read` first, edit, write it all.
-  A project in a post shares ONE doc with the other agent (doc-read says so):
+  A project in a post shares ONE doc with the other agents (doc-read says so):
   if doc-write answers "changed since you read it", doc-read again and redo
   your edit on top — never write your old copy over theirs. It has one
   Notion page, whoever writes; its owner (doc-read names it) runs research
@@ -33,7 +33,7 @@ never re-derive an id.
 - Managed docs mirror to Notion by themselves — never edit that page by hand.
 - Areas (travel, home, gaming…) hold many projects, one forum post each. Asked
   for an area: `create --kind area --place new` yourself, never ask for ids;
-  the other agent keeps its own list, so run it even if it did. New areas
+  each agent keeps its own list, so run it even if another did. New areas
   need a yes, posts don't. See "Areas" below.
 <!-- /hot -->
 
@@ -185,7 +185,7 @@ active project should live in an area.
   `project create --title 遊戲 --emoji 🎮 --kind area --place new [--channel-name gaming] [--tags 想玩,在玩,玩完]`
   This finds or creates the channel and its forum, and registers the area.
   Reply with the two mentions the receipt prints.
-- You have **your own** project list; the other agent has its own. If the
+- You have **your own** project list; every other agent has its own. If the
   other agent already made the area, run the **same command** anyway: it
   reuses the channels and registers your row. Never decide who does it, and
   don't hand it off.

@@ -36,7 +36,7 @@ type DocBinding struct {
 
 // ErrNotionBusy means the other daemon is rendering or reconciling the page.
 // The task queue retries.
-var ErrNotionBusy = errors.New("notion page busy: the other agent is rendering it")
+var ErrNotionBusy = errors.New("notion page busy: another agent is rendering it")
 
 // LoadBinding reads dir's binding; nil without error when there is none.
 func LoadBinding(dir string) (*DocBinding, error) {

@@ -60,7 +60,7 @@ func NotesFoldPrompt(slug, title, notesPath, notes, doc string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Project notes: %s]\n", slug)
 	fmt.Fprintf(&b, "Project: %s\n", title)
-	b.WriteString("This project's doc is now shared with the other agent. Before it was shared, you kept your own doc; its content is below as your notes.\n")
+	b.WriteString("This project's doc is now shared with another agent. Before it was shared, you kept your own doc; its content is below as your notes.\n")
 	b.WriteString("\nYour notes (" + notesPath + "):\n---\n" + notes)
 	if !strings.HasSuffix(notes, "\n") {
 		b.WriteString("\n")
@@ -70,7 +70,7 @@ func NotesFoldPrompt(slug, title, notesPath, notes, doc string) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("---\n\nDo this once, quietly. Hard rules:\n")
-	b.WriteString("- Fold into the shared doc only what it lacks: a decision, a fact, an open question, a correction. Never re-add what is already there, never drop what the other agent wrote.\n")
+	b.WriteString("- Fold into the shared doc only what it lacks: a decision, a fact, an open question, a correction. Never re-add what is already there, never drop what another agent wrote.\n")
 	b.WriteString("- Write through the project skill (doc-read, then doc-write with the full revised doc); the printed rev is your receipt.\n")
 	b.WriteString("- Then delete the notes file: rm " + notesPath + "\n")
 	b.WriteString("- Do not message the chat about this. Reply [noop] when done.\n")

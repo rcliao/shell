@@ -404,6 +404,6 @@ func (b *Bridge) sharedNotesLine(own store.Project) string {
 	if _, err := os.Stat(notes); err != nil {
 		return ""
 	}
-	return "\nThis doc is now shared with the other agent. Your own notes from before are in " + notes +
+	return "\nThis doc is now shared with another agent. Your own notes from before are in " + notes +
 		": read them, fold anything the doc is missing into it (project doc-read, then doc-write), then delete that file (rm)."
 }

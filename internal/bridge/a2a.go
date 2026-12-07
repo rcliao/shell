@@ -47,9 +47,13 @@ type A2APayload struct {
 	// Without it, peer replies to a topic conversation landed in the main
 	// thread (owner report 7/18).
 	ThreadID int64  `json:"thread_id"`
-	From     string `json:"from"`  // human-facing peer name (for attribution)
-	Text     string `json:"text"`  // the message the peer said in the group
-	Depth    int    `json:"depth"` // hop count of THIS message
+	From     string `json:"from"` // human-facing peer name (for attribution)
+	// FromBot is the sender's bot username, the key the platform layer uses
+	// to find the sender's message and answer it as a reply. Empty on events
+	// from a daemon that predates it.
+	FromBot string `json:"from_bot,omitempty"`
+	Text    string `json:"text"`  // the message the peer said in the group
+	Depth   int    `json:"depth"` // hop count of THIS message
 }
 
 // parseA2AMarker extracts the incoming depth and peer name from a synthetic A2A
@@ -145,6 +149,7 @@ func (b *Bridge) maybeEnqueueA2A(chatID, threadID int64, replyText string, incom
 		ChatID:   chatID,
 		ThreadID: threadID,
 		From:     b.selfDisplayName(),
+		FromBot:  b.agentBotUsername,
 		Text:     replyText,
 		Depth:    nextDepth,
 	})
