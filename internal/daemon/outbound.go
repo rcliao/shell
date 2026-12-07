@@ -187,6 +187,25 @@ type discordOutbound interface {
 	Routes(chatID, threadID int64) bool
 }
 
+// peerReplier is the optional capability of answering a fellow agent's
+// hand-off as a reply to the message that made it. Discord has it; Telegram
+// bots cannot see each other's messages, so there is nothing to reply to.
+type peerReplier interface {
+	SendPeerReply(chatID, threadID int64, text, peerBot string) error
+}
+
+// SendPeerReply answers a hand-off on the conversation's platform: a linked
+// reply on Discord, an ordinary message elsewhere.
+func (r routedOutbound) SendPeerReply(chatID, threadID int64, text, peerBot string) error {
+	if r.discord.Routes(chatID, threadID) {
+		if pr, ok := r.discord.(peerReplier); ok {
+			return pr.SendPeerReply(chatID, threadID, text, peerBot)
+		}
+	}
+	r.pick(chatID, threadID).SendText(chatID, threadID, text)
+	return nil
+}
+
 // routedOutbound sends each message on the platform its conversation lives
 // on. A chat linked to Discord (or born there) goes to Discord; everything
 // else stays on Telegram. This is what lets the family move one conversation

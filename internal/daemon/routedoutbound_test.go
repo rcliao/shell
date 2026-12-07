@@ -73,3 +73,48 @@ func TestRoutedOutboundEditsFollowTheMessageID(t *testing.T) {
 		t.Fatalf("telegram edits %v, discord edits %v", tg.edits, dc.edits)
 	}
 }
+
+// peerRecorder is a Discord-side transport that can answer a hand-off as a
+// linked reply.
+type peerRecorder struct {
+	recordingOutbound
+	peerReplies []string
+}
+
+func (p *peerRecorder) SendPeerReply(chatID, threadID int64, text, peerBot string) error {
+	p.peerReplies = append(p.peerReplies, peerBot)
+	return nil
+}
+
+func TestPeerReplyIsLinkedOnDiscordAndPlainElsewhere(t *testing.T) {
+	tg := &recordingOutbound{}
+	dc := &peerRecorder{recordingOutbound: recordingOutbound{discord: map[int64]bool{-100200300: true}}}
+	var out outbound = routedOutbound{telegram: tg, discord: dc}
+	pr, ok := out.(peerReplier)
+	if !ok {
+		t.Fatal("the routed transport must offer peer replies")
+	}
+
+	if err := pr.SendPeerReply(-100200300, 0, "checked", "umbreon_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if len(dc.peerReplies) != 1 || dc.peerReplies[0] != "umbreon_bot" || len(dc.texts) != 0 {
+		t.Fatalf("a Discord chat wants a linked reply: replies %v, plain %v", dc.peerReplies, dc.texts)
+	}
+
+	if err := pr.SendPeerReply(-100, 0, "checked", "umbreon_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tg.texts) != 1 || len(dc.peerReplies) != 1 {
+		t.Fatalf("a Telegram chat wants an ordinary message: telegram %v, discord replies %v", tg.texts, dc.peerReplies)
+	}
+
+	// A Discord transport without the capability still delivers.
+	plain := &recordingOutbound{discord: map[int64]bool{-100200300: true}}
+	if err := (routedOutbound{telegram: tg, discord: plain}).SendPeerReply(-100200300, 0, "checked", "umbreon_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if len(plain.texts) != 1 {
+		t.Fatalf("want an ordinary Discord message, got %v", plain.texts)
+	}
+}

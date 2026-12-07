@@ -547,6 +547,7 @@ func New(cfg config.Config) (*Daemon, error) {
 	// sessions onto the note once. The mention names are the family's
 	// canonical ids, resolved to Discord users through the manual links.
 	var discordMentions *discord.Mentions
+	var discordPeers *discord.Peers
 	if cfg.Discord.Enabled {
 		byName := map[string]string{}
 		for dcID, tgID := range cfg.Discord.Users {
@@ -555,7 +556,25 @@ func New(cfg config.Config) (*Daemon, error) {
 			}
 		}
 		discordMentions = discord.NewMentions(byName)
-		br.SetPlatformNote(discord.PlatformNote(discordMentions.Names(), cfg.Discord.AnswerButtons))
+		// Fellow agents: each bot announces its Discord id in a directory
+		// beside the shared transcript, so a hand-off can be shown as a
+		// mention and answered as a reply with nothing configured by hand.
+		var peerInfo []discord.PeerInfo
+		named := map[string]bool{}
+		for _, p := range discoverPeerAgents(cfg.Agent.PeerBots) {
+			peerInfo = append(peerInfo, discord.PeerInfo{Name: p.Name, BotUsername: p.BotUsername, Aliases: p.Aliases})
+			named[strings.ToLower(p.BotUsername)] = true
+		}
+		// A configured peer whose own config could not be read is still a
+		// peer: listed by bot username, it keeps a mention of it meaning
+		// "not for me" instead of silently becoming "just some bot".
+		for _, b := range cfg.Agent.PeerBots {
+			if !named[strings.ToLower(b)] {
+				peerInfo = append(peerInfo, discord.PeerInfo{BotUsername: b})
+			}
+		}
+		discordPeers = discord.NewPeers(filepath.Join(sharedRootFor(cfg), "discord-bots"), cfg.Agent.BotUsername, peerInfo)
+		br.SetPlatformNote(discord.PlatformNote(discordMentions.Names(), discordPeers.Names(), cfg.Discord.AnswerButtons))
 	}
 
 	// Configure in-place compaction by token count.
@@ -743,6 +762,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		dc, err := discord.NewBot(dtoken, discord.Options{
 			ProgressPhrasesPath: phrases,
 			Mentions:            discordMentions,
+			Peers:               discordPeers,
 			ReplyButtons:        cfg.Discord.ReplyButtons,
 			AnswerButtons:       cfg.Discord.AnswerButtons,
 			Addresses:           addr,
@@ -1119,6 +1139,14 @@ func New(cfg config.Config) (*Daemon, error) {
 								}
 								for _, photo := range resp.Photos {
 									bot.SendPhoto(pl.ChatID, pl.ThreadID, photo.Data, photo.Caption)
+								}
+								// On Discord the answer is a reply to the message
+								// that addressed us, so the family sees the link.
+								if pr, ok := bot.(peerReplier); ok && pl.FromBot != "" {
+									if err := pr.SendPeerReply(pl.ChatID, pl.ThreadID, resp.Text, pl.FromBot); err != nil {
+										slog.Error("a2a: reply not delivered", "chat_id", pl.ChatID, "error", err)
+									}
+									return
 								}
 								bot.SendText(pl.ChatID, pl.ThreadID, resp.Text)
 							}(p)

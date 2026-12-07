@@ -31,6 +31,8 @@ type api interface {
 	Typing(channelID string) error
 	Pin(channelID, messageID string) error
 	Unpin(channelID, messageID string) error
+	// Messages returns a channel's most recent messages, newest first.
+	Messages(channelID string, limit int) ([]*discordgo.Message, error)
 	// Channel returns channel metadata, from the gateway's cache when it has it.
 	Channel(channelID string) (*discordgo.Channel, error)
 	// StartForumThread creates a forum post (places.go).
@@ -60,6 +62,7 @@ type Bot struct {
 	handler  *Handler
 	dedup    func(chatID, threadID int64, text string) bool
 	mentions *Mentions
+	peers    *Peers
 
 	// Edits and pins name a message but not its channel (the outbound
 	// interface was cut to Telegram, where chat + message id is enough). A
@@ -85,6 +88,9 @@ type Options struct {
 	// Mentions turns "@name" into a Discord mention that notifies that
 	// person; nil = no conversion.
 	Mentions *Mentions
+	// Peers is the directory of fellow agents' bot accounts (peers.go); nil
+	// = none known.
+	Peers *Peers
 	// ReplyButtons puts Regenerate / Remember buttons under each reply.
 	ReplyButtons bool
 	// AnswerButtons turns a reply's ```choices block into tap-to-answer
@@ -114,6 +120,7 @@ func NewBot(token string, opts Options) (*Bot, error) {
 	b.session = s
 	s.AddHandler(func(_ *discordgo.Session, r *discordgo.Ready) {
 		b.handler.selfID = r.User.ID
+		b.peers.Announce(r.User.ID)
 		if r.Application != nil {
 			go b.registerCommands(r.Application.ID)
 		}
@@ -140,6 +147,7 @@ func newBot(a api, opts Options) *Bot {
 		api:         a,
 		addr:        opts.Addresses,
 		mentions:    opts.Mentions,
+		peers:       opts.Peers,
 		msgChannel:  map[int]string{},
 		msgCapacity: 5000,
 	}
@@ -227,8 +235,21 @@ func (b *Bot) send(channelID string, m *discordgo.MessageSend) (int, error) {
 	// A new message is the only thing that notifies: only the people the
 	// agent named with "@name" are pinged.
 	var users []string
-	m.Content, users = b.mentions.Render(m.Content)
-	m.AllowedMentions = &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, Users: users}
+	m.Content, users = b.render(m.Content)
+	return b.sendRendered(channelID, m, users)
+}
+
+// sendRendered sends a message whose mentions are already converted. users
+// are the people the whole text named; only those this message actually
+// mentions are pinged by it.
+func (b *Bot) sendRendered(channelID string, m *discordgo.MessageSend, users []string) (int, error) {
+	var pings []string
+	for _, u := range users {
+		if strings.Contains(m.Content, "<@"+u+">") {
+			pings = append(pings, u)
+		}
+	}
+	m.AllowedMentions = &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, Users: pings}
 	sent, err := b.api.Send(channelID, m)
 	if err != nil {
 		return 0, err
@@ -244,6 +265,12 @@ func (b *Bot) send(channelID string, m *discordgo.MessageSend) (int, error) {
 // sendChunks sends text as one or more messages; buttons ride the last one.
 // Returns the ids of the messages that landed.
 func (b *Bot) sendChunks(channelID, text string, buttons []bridge.LinkButton) ([]int, error) {
+	return b.sendChunksTo(channelID, text, buttons, "")
+}
+
+// sendChunksTo is sendChunks with the first message sent as a Discord reply
+// to replyTo ("" = an ordinary message).
+func (b *Bot) sendChunksTo(channelID, text string, buttons []bridge.LinkButton, replyTo string) ([]int, error) {
 	// Scheduled and relayed messages ask questions too: their choices block
 	// becomes answer buttons, same as a live reply's.
 	var choices []string
@@ -254,6 +281,10 @@ func (b *Bot) sendChunks(channelID, text string, buttons []bridge.LinkButton) ([
 	if text == "" && len(embeds) == 0 {
 		text = "(empty response)"
 	}
+	// Mentions are converted before the text is cut to Discord's limit: a
+	// mention is longer than the "@name" it replaces, so converting a chunk
+	// that was cut to exactly the limit pushes it over and Discord refuses it.
+	text, users := b.render(text)
 	var chunks []string
 	if text != "" {
 		chunks = splitMessage(fenceTables(text), maxMessageLen)
@@ -280,10 +311,15 @@ func (b *Bot) sendChunks(channelID, text string, buttons []bridge.LinkButton) ([
 	var lastErr error
 	for i, p := range plan {
 		m := &discordgo.MessageSend{Content: p.content, Embeds: p.embeds}
+		if i == 0 && replyTo != "" {
+			// A message deleted in the meantime must not cost the reply.
+			exists := false
+			m.Reference = &discordgo.MessageReference{MessageID: replyTo, ChannelID: channelID, FailIfNotExists: &exists}
+		}
 		if i == len(plan)-1 {
 			m.Components = append(choiceRow(choices, false, ""), linkButtons(buttons)...)
 		}
-		id, err := b.send(channelID, m)
+		id, err := b.sendRendered(channelID, m, users)
 		if err != nil {
 			slog.Error("discord: send failed", "error", err, "channel", channelID)
 			lastErr = err
@@ -292,6 +328,67 @@ func (b *Bot) sendChunks(channelID, text string, buttons []bridge.LinkButton) ([
 		ids = append(ids, id)
 	}
 	return ids, lastErr
+}
+
+// render applies both mention conversions to outgoing text: "@person" (which
+// may ping, and returns who) and "@peer" (which only shows as a mention).
+func (b *Bot) render(text string) (string, []string) {
+	text, users := b.mentions.Render(text)
+	return b.peers.Render(text), users
+}
+
+// renderWithin converts mentions and then cuts to Discord's limit, in that
+// order (see sendChunksTo). For edits, which never ping.
+func (b *Bot) renderWithin(text string) string {
+	text, _ = b.render(text)
+	return truncateRunes(text, maxMessageLen)
+}
+
+// peerReplyWindow is how far back a hand-off is looked for. A peer's turn
+// starts within seconds of the message that addressed it and runs for well
+// under this.
+const peerReplyWindow = 15 * time.Minute
+
+// SendPeerReply posts this agent's answer to a fellow agent's hand-off as a
+// Discord reply to the message that addressed it, so the family sees which
+// message is being answered. peerBot is the bot username of the agent that
+// handed off. When that message cannot be found the answer is sent as an
+// ordinary message: the link is a courtesy, the answer is not.
+func (b *Bot) SendPeerReply(chatID, threadID int64, text, peerBot string) error {
+	if b.dedup != nil && b.dedup(chatID, threadID, text) {
+		return nil
+	}
+	ch, err := b.target(chatID, threadID)
+	if err != nil {
+		slog.Error("discord: send dropped", "error", err)
+		return err
+	}
+	_, err = b.sendChunksTo(ch, text, nil, b.lastMessageFrom(ch, peerBot))
+	return err
+}
+
+// lastMessageFrom returns the id of the peer's newest recent message in a
+// channel, "" when there is none.
+func (b *Bot) lastMessageFrom(channelID, peerBot string) string {
+	peerID, ok := b.peers.ID(peerBot)
+	if !ok {
+		return ""
+	}
+	msgs, err := b.api.Messages(channelID, 50)
+	if err != nil {
+		slog.Debug("discord: recent messages", "error", err, "channel", channelID)
+		return ""
+	}
+	for _, m := range msgs { // newest first
+		if m == nil || m.Author == nil || m.Author.ID != peerID {
+			continue
+		}
+		if !m.Timestamp.IsZero() && time.Since(m.Timestamp) > peerReplyWindow {
+			return ""
+		}
+		return m.ID
+	}
+	return ""
 }
 
 func (b *Bot) SendText(chatID, threadID int64, text string) {
@@ -445,7 +542,7 @@ func (b *Bot) EditMessageButtons(chatID int64, messageID int, text string, butto
 	if err != nil {
 		return err
 	}
-	content, _ := b.mentions.Render(truncateRunes(text, maxMessageLen))
+	content := b.renderWithin(text)
 	components := linkButtons(buttons)
 	if components == nil {
 		components = []discordgo.MessageComponent{} // clear old buttons
@@ -570,6 +667,9 @@ func (a sessionAPI) EditResponse(i *discordgo.Interaction, e *discordgo.WebhookE
 func (a sessionAPI) Followup(i *discordgo.Interaction, p *discordgo.WebhookParams) error {
 	_, err := a.s.FollowupMessageCreate(i, true, p)
 	return err
+}
+func (a sessionAPI) Messages(ch string, limit int) ([]*discordgo.Message, error) {
+	return a.s.ChannelMessages(ch, limit, "", "", "")
 }
 func (a sessionAPI) Channel(id string) (*discordgo.Channel, error) {
 	if c, err := a.s.State.Channel(id); err == nil {

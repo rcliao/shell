@@ -629,7 +629,7 @@ func (s *Server) projectDocRead(w http.ResponseWriter, req ProjectRequest) {
 	project.NoteSeen(dir, rev) // a write to a shared doc must start from here
 	resp := map[string]any{"slug": p.Slug, "doc_path": p.DocPath, "rev": rev, "content": content}
 	if project.IsShared(dir) {
-		resp["shared"] = "this doc is shared with the other agent (owner: " + project.Owner(dir) + ")"
+		resp["shared"] = "this doc is shared with another agent (owner: " + project.Owner(dir) + ")"
 	}
 	writeJSON(w, resp)
 }

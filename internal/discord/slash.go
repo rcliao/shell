@@ -120,13 +120,13 @@ func (h *Handler) answerSlash(i *discordgo.Interaction, text string) {
 	if strings.TrimSpace(text) == "" {
 		text = "Done."
 	}
+	text, _ = h.bot.render(text) // before the cut: a mention is longer than "@name"
 	chunks := splitMessage(fenceTables(text), maxMessageLen)
-	first, _ := h.bot.mentions.Render(chunks[0])
+	first := chunks[0]
 	if err := h.api.EditResponse(i, &discordgo.WebhookEdit{Content: &first, AllowedMentions: noPings()}); err != nil {
 		slog.Warn("discord: slash reply", "error", err)
 	}
 	for _, c := range chunks[1:] {
-		c, _ = h.bot.mentions.Render(c)
 		if err := h.api.Followup(i, &discordgo.WebhookParams{Content: c, AllowedMentions: noPings()}); err != nil {
 			slog.Warn("discord: slash follow-up", "error", err)
 		}

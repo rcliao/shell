@@ -274,6 +274,15 @@ Inbound: `discord.Handler` runs turns through `bridge.HandleMessageStreamingEven
 handler, sharing the pending-turn ledger and message map (Discord message ids are global snowflakes and fit
 `int`). Bot-authored Discord messages are ignored (v1 loop guard).
 
+Fellow agents on Discord (`internal/discord/peers.go`): config knows a peer by name and bot username, not by
+its Discord user id. Each daemon writes its own id to `<shared>/discord-bots/<bot username>.id` when its
+gateway connects, and reads the others' from there (cached 30 s). Nothing is linked by hand, and another agent
+joins by starting. The directory is used three ways:
+- `@Peer` in an agent's text becomes a real mention. It is never added to the message's allowed pings.
+- A mention of a bot makes this agent stay out only when that bot is a fellow agent. A music or utility bot
+  does not. Until every configured peer has announced itself, any bot mention still counts.
+- A replied-to message from a peer is quoted as "<name> (a fellow agent)"; from any other bot, "(a bot)".
+
 Reply delivery: a reply is only recorded answered once it has landed.
 - Live Discord turn: the final edit of the placeholder is retried (2s, 5s, 10s). If it still fails, the reply
   goes out as a new message (retried 5s, 15s, 30s, 60s). If that fails too, the turn is abandoned back to the
@@ -410,6 +419,12 @@ Naming the peer is not the same as asking it something. So each candidate hand-o
 something now, or pass the turn — or does it only acknowledge, agree, thank, settle who does what, or ask the
 family? Only "needs a reply" (p ≥ 0.5) hands off. When Jev is unavailable, the first hop after a person spoke
 hands off and deeper hops stop. Every decision logs `a2a: gate`. Off switch: `agent.a2a_gate_off`.
+
+The event carries the sender's bot username (`from_bot`). On Discord the receiving daemon posts its answer as
+a Discord reply to the sender's newest message in that channel from the last 15 minutes
+(`discord.Bot.SendPeerReply`, through the optional `peerReplier` capability of the outbound). When no such
+message is found, or the event came from a daemon without the field, the answer is an ordinary message.
+Agents are named in prompts as "a peer", never "the other agent", so the wording holds for more than two.
 
 ## Security & Access Control
 

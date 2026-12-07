@@ -279,7 +279,7 @@ func CheckFresh(dir string) error {
 	}
 	switch s := SeenRev(dir); {
 	case s == "":
-		return fmt.Errorf("%w: this doc is shared with the other agent; project doc-read first, then write", ErrStaleWrite)
+		return fmt.Errorf("%w: this doc is shared with another agent; project doc-read first, then write", ErrStaleWrite)
 	case s != head:
 		return fmt.Errorf("%w: the doc changed since you read it (now rev %s); project doc-read again and redo your edit on top", ErrStaleWrite, head)
 	}

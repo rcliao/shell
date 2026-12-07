@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -308,5 +309,36 @@ func TestA2AGateNotAskedWhenNoPeerIsAddressed(t *testing.T) {
 	b.maybeEnqueueA2A(-100123, 0, "Dinner is at six.", 0, "")
 	if g.asked != 0 {
 		t.Fatal("no hand-off candidate, so no model call")
+	}
+}
+
+// The hand-off names the sender's bot account, which is how the receiving
+// side finds the sender's message and answers it as a reply.
+func TestA2AHandOffCarriesTheSendersBot(t *testing.T) {
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "task.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bridge{
+		taskStore:        ts,
+		agentBotUsername: "Pikamini_bot",
+		peerAgents:       []config.PeerAgent{{Name: "Umbreon", BotUsername: "umbreon_mini_bot"}},
+	}
+	b.maybeEnqueueA2A(-100123, 7, "Umbreon, can you check the total?", 0, "")
+	evs, err := ts.ConsumeEvents("umbreon_mini_bot")
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("events = %d, err = %v", len(evs), err)
+	}
+	var p A2APayload
+	if err := json.Unmarshal([]byte(evs[0].Payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.FromBot != "Pikamini_bot" || p.ThreadID != 7 {
+		t.Fatalf("payload = %+v", p)
+	}
+	// An event from a daemon that predates the field still parses.
+	var old A2APayload
+	if err := json.Unmarshal([]byte(`{"chat_id":-100123,"from":"Pika","text":"hi","depth":1}`), &old); err != nil || old.FromBot != "" {
+		t.Fatalf("old payload: %+v, %v", old, err)
 	}
 }

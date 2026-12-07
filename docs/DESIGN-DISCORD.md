@@ -34,6 +34,9 @@ Labels, canonical names, allowlists and memory provenance then work unchanged.
    not parity: Discord shows bots each other's messages, whereas Telegram mostly doesn't. The Telegram handler
    has peer-bot exchange limits (`isPeerBot`, `botExchangeLimit`), and they can be ported when peer messages
    are enabled. The guard also keeps the owner's "blind until observed" decision.
+   (2026-12-06: hand-offs still travel through the task store, but they are now visible on Discord: a peer's
+   name renders as a mention and the peer's answer is a reply to that message. See ARCHITECTURE.md,
+   Messaging platforms and Agent-to-agent hand-offs.)
 3. The handler resolves the author through `users` (Discord id → Telegram id). An unlinked author is not
    answered. A linked author then goes through the existing Telegram policy (`telegram.Auth.Check` with the
    Telegram id), unchanged: `allowed_users`, `group_allowed_users`, the dm/group policy and the rate limiter.
