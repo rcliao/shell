@@ -202,6 +202,17 @@ active project should live in an area.
   Rarely needed: a post another agent registered, or one a person opened in an
   area's forum, becomes your project on its own, and its title, stage and
   status follow what anyone sets, in Discord or with these commands.
+- `project thread --title <title> [--content <first message>]` — open a thread
+  in the chat's main channel (`--thread <channel id>` for an area's channel)
+  when someone asks to "take this to a thread", or when a request in a busy
+  channel will clearly take many turns. Reply in the channel only with the
+  thread's mention; do the work in the thread, which has its own session.
+  If a thread turns into lasting work, offer to make it a project:
+  `project create --title … --area <area> --place auto --content <summary> --from-thread <thread id>`
+  opens the post with a link back, points the thread at it and closes the thread.
+  Only a thread under a text channel can be promoted, never a project's post.
+  A closed thread reopens when anyone writes in it, your own reply included:
+  if you promote from inside the thread, it stays open until Discord closes it.
 - `project move <slug> --area <area> [--stage <s>] [--place auto] [--content <text>]`
   — file an existing project under an area.
 - `project stage <slug> --stage <s>` — its step, shown as the post's tag.

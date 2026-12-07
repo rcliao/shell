@@ -12,6 +12,7 @@ import (
 
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/process"
+	"github.com/rcliao/shell/internal/project"
 	"github.com/rcliao/shell/internal/route"
 	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
@@ -56,6 +57,9 @@ type reviewDeps struct {
 	notify func(chatID int64, text string) error
 	// judge labels the window's messages (router feedback loop 1); nil = skip.
 	judge func(ctx context.Context, since time.Time) error
+	// sharedRoot holds the shared project records, so a quiet project is
+	// asked about once, by one agent ("" = each agent asks on its own).
+	sharedRoot string
 	// exclude: test chats left out of routing evidence (route.exclude_chats).
 	exclude map[int64]bool
 }
@@ -260,7 +264,7 @@ func (d reviewDeps) evidence(ctx context.Context, since, until time.Time) string
 	section("Where routing disagreed with an independent judge (fix by sharpening that project's instructions)", d.missEvidence(since))
 	section("Subjects that keep coming back with no project behind them (candidate projects — or a candidate area, if several share a kind)", recurringEvidence(d.store, time.Now().Add(-recurringWindow), 0, d.exclude))
 	section("Your areas, and active projects with no area (propose a home for each; a new area needs a person's yes, filing into an existing one does not)", areaEvidence(d.store, d.exclude))
-	section("Projects in an area that nobody has touched for 3+ weeks (ask the family in the project's post: keep, pause, or archive? Never archive unasked)", staleEvidence(d.store, d.exclude, time.Now()))
+	section("Projects in an area that nobody has touched for 3+ weeks (ask the family once in the project's post: finished, paused, or still going? Set the status and stage from the answer. Never archive unasked. Each is listed for you once: you will not be reminded again unless someone is active in it)", staleEvidence(d.store, d.exclude, time.Now(), d.claimEndAsk))
 	section("Projects in an area with no stage (set one with project stage, so the post's tag and summary show where it stands)", noStageEvidence(d.store, d.exclude))
 
 	if refl, err := d.store.ListReflections(3); err == nil {
@@ -494,7 +498,7 @@ const staleAfter = 21 * 24 * time.Hour
 // staleEvidence lists active projects in an area with no human activity for
 // staleAfter (docs/DESIGN-PROJECT-AREAS.md): the channel list is only an
 // honest picture of what is tracked if dead projects get closed.
-func staleEvidence(st *store.Store, exclude map[int64]bool, now time.Time) string {
+func staleEvidence(st *store.Store, exclude map[int64]bool, now time.Time, claim func(p store.Project, lastHuman, now time.Time) bool) string {
 	projects, err := st.ListProjects(0)
 	if err != nil {
 		return ""
@@ -512,6 +516,10 @@ func staleEvidence(st *store.Store, exclude map[int64]bool, now time.Time) strin
 		if now.Sub(last) < staleAfter {
 			continue
 		}
+		// Asked once, by one agent (project.ClaimEndAsk).
+		if claim != nil && !claim(p, last, now) {
+			continue
+		}
 		line := fmt.Sprintf("- %s — %s (area %s", p.Slug, p.Title, p.Area)
 		if p.Stage != "" {
 			line += ", stage " + p.Stage
@@ -526,6 +534,16 @@ func staleEvidence(st *store.Store, exclude map[int64]bool, now time.Time) strin
 		return ""
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// claimEndAsk reports whether this agent is the one to ask about a quiet
+// project now. Without a shared folder, or for a project that is not a
+// Discord post, every agent asks as before.
+func (d reviewDeps) claimEndAsk(p store.Project, lastHuman, now time.Time) bool {
+	if d.sharedRoot == "" || p.MessageThreadID < 100_000_000_000_000_000 {
+		return true
+	}
+	return project.ClaimEndAsk(d.sharedRoot, p.MessageThreadID, d.agentName, lastHuman, now)
 }
 
 // noStageEvidence lists active projects in an area that have no stage: the

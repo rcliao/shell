@@ -11,14 +11,44 @@ import (
 
 // fakePlaces records what the RPC asked the platform to do.
 type fakePlaces struct {
-	next     int64
-	created  []string // "ref|title|content|tags"
-	tags     map[int64][]string
-	archived []int64
-	fail     bool
-	areas    map[string][2]int64 // channel name → (channel thread, forum id)
-	titles   map[int64]string    // thread → post title (without emoji)
-	openers  map[int64]string    // thread → last live summary
+	next      int64
+	created   []string // "ref|title|content|tags"
+	tags      map[int64][]string
+	archived  []int64
+	fail      bool
+	areas     map[string][2]int64 // channel name → (channel thread, forum id)
+	titles    map[int64]string    // thread → post title (without emoji)
+	openers   map[int64]string    // thread → last live summary
+	opened    []string            // "parent|title|text" of task threads
+	said      map[int64][]string  // thread → plain messages
+	openedIDs []int64
+}
+
+func (f *fakePlaces) OpenThread(chatID, parent int64, title, text string) (int64, error) {
+	if f.fail {
+		return 0, fmt.Errorf("boom")
+	}
+	f.next++
+	f.opened = append(f.opened, fmt.Sprintf("%d|%s|%s", parent, title, text))
+	f.openedIDs = append(f.openedIDs, 900000000000000000+f.next)
+	return 900000000000000000 + f.next, nil
+}
+
+func (f *fakePlaces) TaskThread(chatID, threadID int64) error {
+	for _, o := range f.openedIDs {
+		if o == threadID {
+			return nil
+		}
+	}
+	return fmt.Errorf("not a thread under a text channel of this chat")
+}
+
+func (f *fakePlaces) Say(chatID, threadID int64, text string) error {
+	if f.said == nil {
+		f.said = map[int64][]string{}
+	}
+	f.said[threadID] = append(f.said[threadID], text)
+	return nil
 }
 
 func (f *fakePlaces) EnsureAreaPlaces(chatID int64, name, forumName string, tags []string) (int64, string, bool, error) {

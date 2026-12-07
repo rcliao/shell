@@ -28,6 +28,7 @@ type fakeAPI struct {
 	mu           sync.Mutex
 	channels     map[string]*discordgo.Channel
 	nextID       int64
+	threadErr    error // StartMessageThread fails with this
 	sends        []sent
 	edits        map[string]string // message id → latest content
 	embedsOn     map[string]int    // message id → embeds on its latest edit
@@ -130,6 +131,21 @@ func (f *fakeAPI) Messages(ch string, limit int) ([]*discordgo.Message, error) {
 func (f *fakeAPI) Typing(string) error        { return nil }
 func (f *fakeAPI) Pin(string, string) error   { return nil }
 func (f *fakeAPI) Unpin(string, string) error { return nil }
+func (f *fakeAPI) StartMessageThread(channelID, messageID string, t *discordgo.ThreadStart) (*discordgo.Channel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.threadErr != nil {
+		return nil, f.threadErr
+	}
+	guild := ""
+	if c := f.channels[channelID]; c != nil {
+		guild = c.GuildID
+	}
+	th := &discordgo.Channel{ID: messageID, GuildID: guild, ParentID: channelID, Name: t.Name, Type: discordgo.ChannelTypeGuildPublicThread}
+	f.channels[messageID] = th
+	return th, nil
+}
+
 func (f *fakeAPI) StartForumThread(forum string, t *discordgo.ThreadStart, m *discordgo.MessageSend) (*discordgo.Channel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

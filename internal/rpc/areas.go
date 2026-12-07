@@ -43,6 +43,15 @@ type Places interface {
 	// thread, for when it cannot edit the thread's first message.
 	PostSummary(chatID, threadID int64, placeRef, text string) (msgID int64, err error)
 	EditSummary(chatID, threadID, msgID int64, placeRef, text string) error
+	// OpenThread starts a thread in the channel that is (chatID,
+	// parentThread), under a first message with this text (part 6).
+	OpenThread(chatID, parentThread int64, title, text string) (threadID int64, err error)
+	// TaskThread reports whether threadID is a thread under a text channel
+	// of chatID: the only thing `create --from-thread` may close. An error
+	// says why not.
+	TaskThread(chatID, threadID int64) error
+	// Say posts a plain message in a thread.
+	Say(chatID, threadID int64, text string) error
 }
 
 var discordPlaceRef = regexp.MustCompile(`^discord:[0-9]{17,20}$`)

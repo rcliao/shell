@@ -44,6 +44,11 @@ type Record struct {
 	// post, which reopens the thread without anyone deciding anything.
 	ClosedInDiscord bool `json:"closed_in_discord,omitempty"`
 
+	// EndAskedAt is when an agent was last told to ask, in the post,
+	// whether the project is finished (ClaimEndAsk).
+	EndAskedAt time.Time `json:"end_asked_at,omitempty"`
+	EndAskedBy string    `json:"end_asked_by,omitempty"`
+
 	UpdatedAt time.Time `json:"updated_at"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
 }
@@ -109,4 +114,35 @@ func UpdateRecord(root string, threadID int64, by string, change func(rec *Recor
 		return rec, false, err
 	}
 	return rec, true, nil
+}
+
+// endAskRetry is how long the agent that claimed an ask may be told again.
+const endAskRetry = 24 * time.Hour
+
+// ClaimEndAsk decides whether agent should ask, in a quiet project's post,
+// if the project is finished. The question is asked once, by one agent: the
+// first to claim it, and not again until a person has been active in the
+// project since (lastHuman). A post with no record cannot be claimed, so it
+// is asked about as it was before records.
+func ClaimEndAsk(root string, threadID int64, agent string, lastHuman, now time.Time) bool {
+	claimed := true
+	_, _, err := UpdateRecord(root, threadID, agent, func(r *Record, exists bool) bool {
+		if !exists {
+			return false
+		}
+		if r.EndAskedAt.After(lastHuman) {
+			// Already claimed for this quiet spell. The agent that holds
+			// the claim keeps it for a day: the review that listed the
+			// project can fail before the agent sees it (a busy session)
+			// and is then retried, and the retry must list it again.
+			claimed = r.EndAskedBy == agent && now.Sub(r.EndAskedAt) < endAskRetry
+			return false
+		}
+		r.EndAskedAt, r.EndAskedBy = now.UTC(), agent
+		return true
+	})
+	if err != nil {
+		return true
+	}
+	return claimed
 }
