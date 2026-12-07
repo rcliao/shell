@@ -328,6 +328,12 @@ type DiscordConfig struct {
 	// AnswerButtons lets the agent offer a question's options as buttons
 	// (a ```choices block). Experiment; off by default.
 	AnswerButtons bool `json:"answer_buttons"`
+	// Steer folds a message sent while a turn runs into that turn, from
+	// anyone in the conversation, instead of queueing it. Off by default.
+	Steer bool `json:"steer"`
+	// StopButton puts a Stop button on the placeholder of a running turn.
+	// Off by default.
+	StopButton bool `json:"stop_button"`
 }
 
 // DiscordGuildLink is the internal chat a Discord server's channels join.

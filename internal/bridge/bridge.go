@@ -55,8 +55,11 @@ type Bridge struct {
 	// exec's mid-turn kills the Claude subprocess and loses the user's
 	// message (observed 7/13 16:09 and 7/14 07:43). turnWG counts active
 	// HandleMessageStreaming calls so restart can wait for them.
-	turnWG    sync.WaitGroup
-	turnCount atomic.Int32
+	turnWG sync.WaitGroup
+	// activeTurns maps a conversation to the session its running turn is in
+	// (absorb.go), for steering and stopping it.
+	activeTurns activeTurnKeys
+	turnCount   atomic.Int32
 
 	proc      process.Agent
 	pool      AgentPool // optional: multi-agent routing
@@ -886,6 +889,8 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 		}
 	}
 
+	// From here the turn's session is settled: let a steer or a stop find it.
+	defer b.activeTurns.note(chatID, threadID, key)()
 	step("plan_fable_a2a")
 	sess, err := b.ensureSession(ctx, chatID, sessThread)
 	if err != nil {
@@ -1200,7 +1205,7 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 	// family chat verbatim (2 in 30 days). Retry once; if it fails again, a
 	// person gets a short honest notice instead of the raw error. A journal
 	// keeps the raw text for the record.
-	if isCLIAPIError(result.Text) {
+	if result.StopReason != process.StopCancelled && isCLIAPIError(result.Text) {
 		slog.Warn("turn: CLI API error as reply, retrying once", "chat_id", chatID, "error", head(result.Text, 120))
 		// Retry only a turn that did nothing: re-running one that already
 		// called tools could repeat a write.
@@ -1320,7 +1325,10 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 	// calls, optionally issue a bounded correction turn, and log the verdict.
 	// Conversational turns only — heartbeat/scheduler writes aren't user-facing
 	// "I saved it" claims.
-	if !isHeartbeat {
+	stopped := result.StopReason == process.StopCancelled
+	// A turn stopped on request is not checked: its correction turn would
+	// carry out the very write the person stopped.
+	if !isHeartbeat && !stopped {
 		resp = b.verifyWriteHygiene(ctx, agent, chatID, sessThread, sess.ID, userMsg, resp, result, source)
 		// Runtime recall-grounding: did the answer to a "what did I log / how
 		// much so far" question come from a real read (a store query or the
@@ -1343,7 +1351,10 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 	// A2A hand-off: if this reply addresses the peer agent, enqueue a turn for
 	// them (bounded by depth). incoming depth is 0 for a human turn, N for an
 	// A2A turn — so a human message always renews the exchange budget.
-	if !isHeartbeat {
+	// A turn stopped on request hands nothing off: half a reply is not a
+	// question for a peer.
+	resp.Stopped = stopped
+	if !isHeartbeat && !stopped {
 		b.maybeEnqueueA2A(chatID, threadID, resp.Text, a2aDepth, a2aFrom)
 	}
 

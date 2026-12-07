@@ -169,3 +169,57 @@ func (r *recordingObserver) toolEnded() {
 	r.snapshots["ended"] = r.ts.toolsInflight
 	r.ts.mu.Unlock()
 }
+
+func TestInterruptNeedsATurnInFlight(t *testing.T) {
+	var stdin bytes.Buffer
+	p := newTestProc(&stdin)
+	if err := p.interrupt(); !errors.Is(err, ErrInterruptNoTurn) {
+		t.Fatalf("between turns: got %v, want ErrInterruptNoTurn", err)
+	}
+	if stdin.Len() != 0 || p.turn.wasInterrupted() {
+		t.Fatalf("nothing may be sent or recorded on refusal, got %q", stdin.String())
+	}
+	m := NewManager(ManagerConfig{Binary: "echo"})
+	if err := m.Interrupt(SessionKey{ChatID: 42}); !errors.Is(err, ErrInterruptNoTurn) {
+		t.Fatalf("no process: got %v, want ErrInterruptNoTurn", err)
+	}
+}
+
+func TestInterruptSendsTheRequestAndMarksOnlyThatTurn(t *testing.T) {
+	var stdin bytes.Buffer
+	p := newTestProc(&stdin)
+	p.turn.begin()
+	// The turn has begun but its message has not reached the CLI: the CLI
+	// may still be finishing a turn of its own, which must not be stopped
+	// in this one's name.
+	if err := p.interrupt(); !errors.Is(err, ErrInterruptNoTurn) {
+		t.Fatalf("before the message is written: got %v, want ErrInterruptNoTurn", err)
+	}
+	if stdin.Len() != 0 || p.turn.wasInterrupted() {
+		t.Fatal("a refused interrupt must leave no trace")
+	}
+	p.turn.markSent()
+	if err := p.interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		Type    string `json:"type"`
+		Request struct {
+			Subtype string `json:"subtype"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdin.Bytes()), &req); err != nil {
+		t.Fatalf("not one JSON line: %q", stdin.String())
+	}
+	if req.Type != "control_request" || req.Request.Subtype != "interrupt" {
+		t.Fatalf("wrote %q", stdin.String())
+	}
+	if !p.turn.wasInterrupted() {
+		t.Fatal("the turn must know it was stopped")
+	}
+	p.turn.end()
+	p.turn.begin()
+	if p.turn.wasInterrupted() {
+		t.Fatal("the next turn must not inherit the stop")
+	}
+}

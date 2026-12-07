@@ -297,7 +297,7 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 
 	// Try persistent process first (keeps process alive between messages).
 	result, err := m.sendPersistent(ctx, req, wrapped)
-	if err == nil && result.Text == "" && result.Usage == nil && len(result.Artifacts) == 0 {
+	if err == nil && looksLikeFailedResume(result) {
 		// Zero-usage empty result: the subprocess produced NOTHING — no API
 		// call, no tokens, no error. Seen when resuming a transcript that a
 		// restart killed mid-tool-call (7/13: owner-A's memo turn returned
@@ -331,6 +331,17 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 		result, err = m.runClaudeBidirectional(ctx, freshReq, wrapped)
 	}
 	return stamp(result), err
+}
+
+// looksLikeFailedResume reports whether a result is the "produced nothing"
+// shape that means a broken resume and is worth running again in a fresh
+// process. A turn stopped on request (Interrupt) can have the same empty
+// shape, and is never that: running its message again would undo the stop.
+func looksLikeFailedResume(r SendResult) bool {
+	if r.StopReason == StopCancelled {
+		return false
+	}
+	return r.Text == "" && r.Usage == nil && len(r.Artifacts) == 0
 }
 
 func (m *Manager) runClaudeBidirectional(ctx context.Context, req AgentRequest, emit EventFunc) (SendResult, error) {

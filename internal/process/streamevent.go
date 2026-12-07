@@ -20,6 +20,12 @@ package process
 // stays exhaustive by construction.
 type StreamEvent interface{ isStreamEvent() }
 
+// TurnStarted reports that the runtime has taken this caller's message: from
+// here on, the turn running in the session is this one. Before it, the
+// session may be busy with someone else's turn, and steering or stopping
+// "the running turn" would reach that one instead.
+type TurnStarted struct{}
+
 // TextDelta is a chunk of assistant text as it is produced.
 type TextDelta struct{ Text string }
 
@@ -41,6 +47,7 @@ type ToolFinished struct {
 }
 
 func (TextDelta) isStreamEvent()    {}
+func (TurnStarted) isStreamEvent()  {}
 func (ToolStarted) isStreamEvent()  {}
 func (ToolFinished) isStreamEvent() {}
 

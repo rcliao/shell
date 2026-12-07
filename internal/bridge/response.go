@@ -4,6 +4,10 @@ package bridge
 // It contains the cleaned text (all directives stripped) plus any
 // side-effect outputs collected during response processing.
 type AgentResponse struct {
+	// Stopped is set when the turn was stopped on request (InterruptTurn).
+	// Text is then whatever had been written before the stop.
+	Stopped bool
+
 	// Text is the cleaned response with all directives stripped.
 	Text string
 

@@ -93,6 +93,10 @@ type Options struct {
 	Peers *Peers
 	// ReplyButtons puts Regenerate / Remember buttons under each reply.
 	ReplyButtons bool
+	// Steer folds a message sent during a turn into that turn; StopButton
+	// puts a Stop button on the placeholder (steer.go).
+	Steer      bool
+	StopButton bool
 	// AnswerButtons turns a reply's ```choices block into tap-to-answer
 	// buttons (experiment).
 	AnswerButtons bool

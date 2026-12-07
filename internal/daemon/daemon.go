@@ -764,6 +764,8 @@ func New(cfg config.Config) (*Daemon, error) {
 			Mentions:            discordMentions,
 			Peers:               discordPeers,
 			ReplyButtons:        cfg.Discord.ReplyButtons,
+			Steer:               cfg.Discord.Steer,
+			StopButton:          cfg.Discord.StopButton,
 			AnswerButtons:       cfg.Discord.AnswerButtons,
 			Addresses:           addr,
 			Bridge:              br,

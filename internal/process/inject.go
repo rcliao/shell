@@ -2,6 +2,7 @@ package process
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -73,6 +74,13 @@ type turnState struct {
 	startedAt     time.Time
 	toolsInflight int
 	injected      int
+	// sent is set once this turn's message has been written to the CLI.
+	// Until then the CLI may still be finishing a turn of its own, and an
+	// interrupt would stop that one.
+	sent bool
+	// interrupted is set once a stop was requested for this turn, so its
+	// result can be told apart from a turn that failed on its own.
+	interrupted bool
 }
 
 func (t *turnState) begin() {
@@ -81,6 +89,8 @@ func (t *turnState) begin() {
 	t.startedAt = time.Now()
 	t.toolsInflight = 0
 	t.injected = 0
+	t.sent = false
+	t.interrupted = false
 	t.mu.Unlock()
 }
 
@@ -141,5 +151,70 @@ func (m *Manager) InjectUserText(key SessionKey, text string) (time.Duration, er
 	return proc.injectUserText(text)
 }
 
-// Compile-time check.
-var _ Injector = (*Manager)(nil)
+// ErrInterruptNoTurn means there is nothing of the caller's to stop: no live
+// process for the key, a process between turns, or a turn whose message has
+// not reached the CLI yet.
+var ErrInterruptNoTurn = errors.New("no turn in flight to interrupt")
+
+// Interrupter is implemented by agents that can stop a turn that is running
+// and keep the session. Like Injector it stays out of the Agent interface;
+// Capabilities.Interrupt declares it.
+type Interrupter interface {
+	// Interrupt asks the live turn for key to stop. The turn then ends the
+	// usual way, through its result, with whatever text it had produced: the
+	// caller that started it gets that back and decides what to show.
+	Interrupt(key SessionKey) error
+}
+
+// interrupt sends the CLI's own interrupt request. Verified against the CLI
+// on 2026-12-06: mid-tool, it answers at once with a result of subtype
+// error_during_execution, and the next user message on the same process is
+// answered normally, so the session survives.
+func (p *persistentProc) interrupt() error {
+	p.turn.mu.Lock()
+	defer p.turn.mu.Unlock()
+	if !p.turn.active || !p.turn.sent {
+		return ErrInterruptNoTurn
+	}
+	if err := writeJSON(p.stdinW, stdinControlRequest{
+		Type:      "control_request",
+		RequestID: fmt.Sprintf("interrupt-%d", time.Now().UnixNano()),
+		Request:   map[string]any{"subtype": "interrupt"},
+	}); err != nil {
+		return err
+	}
+	p.turn.interrupted = true
+	return nil
+}
+
+// markSent records that this turn's message reached the CLI.
+func (t *turnState) markSent() {
+	t.mu.Lock()
+	t.sent = true
+	t.mu.Unlock()
+}
+
+// wasInterrupted reports whether a stop was requested for the turn that is
+// ending. Read before turn.end.
+func (t *turnState) wasInterrupted() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.interrupted
+}
+
+// Interrupt implements Interrupter for the CLI-subprocess manager.
+func (m *Manager) Interrupt(key SessionKey) error {
+	m.mu.RLock()
+	proc, ok := m.persistent[key]
+	m.mu.RUnlock()
+	if !ok {
+		return ErrInterruptNoTurn
+	}
+	return proc.interrupt()
+}
+
+// Compile-time checks.
+var (
+	_ Injector    = (*Manager)(nil)
+	_ Interrupter = (*Manager)(nil)
+)

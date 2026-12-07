@@ -48,8 +48,8 @@ func (h *Handler) replyButtons() []discordgo.MessageComponent {
 // addComponents puts button rows under a delivered reply. Content is left as
 // it is (a nil Content in an edit means "unchanged").
 func (h *Handler) addComponents(channelID string, messageID int, rows []discordgo.MessageComponent) {
-	if len(rows) == 0 {
-		return
+	if rows == nil {
+		return // nothing to add; an empty non-nil list clears what is there
 	}
 	if _, err := h.api.Edit(&discordgo.MessageEdit{ID: itoa(messageID), Channel: channelID, Components: &rows}); err != nil {
 		slog.Debug("discord: add reply components", "error", err)
@@ -66,6 +66,10 @@ func (h *Handler) HandleInteraction(ctx context.Context, i *discordgo.Interactio
 		return
 	}
 	id := i.MessageComponentData().CustomID
+	if id == stopCustomID {
+		h.handleStop(ctx, i)
+		return
+	}
 	if strings.HasPrefix(id, pickPrefix) {
 		h.handlePick(ctx, i, strings.TrimPrefix(id, pickPrefix))
 		return
