@@ -34,6 +34,33 @@ type Config struct {
 	Review    ReviewConfig    `json:"review"`
 	Route     RouteConfig     `json:"route"`
 	Events    EventsConfig    `json:"events"`
+	Apps      AppsConfig      `json:"apps"`
+}
+
+// AppsConfig turns on agent-hosted apps (docs/DESIGN-AGENT-APPS.md): the
+// agent publishes static apps to the apps host, which serves them behind the
+// family login. Real emails, hostnames and the token live here, in the
+// agent's config, never in the repo.
+type AppsConfig struct {
+	Enabled bool `json:"enabled"`
+	// Hostname is the public host people open apps on (apps.example.com).
+	Hostname string `json:"hostname"`
+	// AdminURL is the address the daemon publishes through: the host's own
+	// address, with no login in front (https://apps-host.example.workers.dev).
+	AdminURL string `json:"admin_url"`
+	// Agent is this agent's name on the host; its apps live under /<agent>/.
+	Agent string `json:"agent"`
+	// AdminToken is this agent's secret on the host.
+	AdminToken string `json:"admin_token"`
+	// People maps a login email (or a service token's name) to the person
+	// label apps see.
+	People map[string]string `json:"people"`
+	// EventQuietSec and EventMaxWaitSec tune how page events are batched
+	// into agent turns. Defaults 120 and 600.
+	EventQuietSec   int `json:"event_quiet_sec"`
+	EventMaxWaitSec int `json:"event_max_wait_sec"`
+	// PollSec is how often the host is asked for new page events. Default 20.
+	PollSec int `json:"poll_sec"`
 }
 
 // EventsConfig: external events as infrastructure

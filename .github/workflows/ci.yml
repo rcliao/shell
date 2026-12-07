@@ -58,6 +58,14 @@ jobs:
       - name: Build
         working-directory: shell
         run: go build ./...
+      # The apps host is a Cloudflare Worker; its tests, and the Go tests of
+      # the daemon's side of it, run its code on Node (node:sqlite: 22.5+).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Apps host tests
+        working-directory: shell
+        run: node --test cloud/apps-host/test/worker.test.mjs
       - name: Tests
         working-directory: shell
         run: go test ./... -count=1

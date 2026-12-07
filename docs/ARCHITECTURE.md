@@ -322,6 +322,51 @@ Delivery rules:
 Not covered: the job's cost is in no ledger, and the process list itself is
 still in memory (`docs/SPIKE-BACKGROUND-JOBS.md`, option B).
 
+## Agent-hosted apps (`shell_app`)
+
+An agent publishes a small static web app for the family at a link that never
+changes, opens only after a login, and stays up when this machine is off
+(`cloud/apps-host`, `internal/apps`, `internal/daemon/apps.go`,
+`internal/rpc/app.go`; design in `docs/DESIGN-AGENT-APPS.md`, owner setup in
+`docs/APPS-SETUP.md`). Off unless `"apps"` is enabled and complete in the
+agent's config.
+
+```
+person → Cloudflare login → apps host (a Worker)  https://apps.example.com/<agent>/<app>/…
+                              ├─ /<agent>/<app>/_shell/…   whoami, shared data, events (D1)
+                              └─ /<agent>/<app>/…          the app's files (KV)
+daemon → apps host            /_admin/<agent>/…  with the agent's token: publish, read data, fetch events
+```
+
+- **Apps host.** One Worker for every agent. For each page request it
+  validates the login token (signature, issuer, application tag, expiry),
+  maps the email to a person from the list the agent's daemon sent, and
+  checks the app's viewers; only then does it serve. A write that another
+  site started is refused (`Sec-Fetch-Site`/`Origin`). It holds the files,
+  the shared data and the events not yet fetched.
+- **App folder.** `app.json` names the app, its `static` folder and optional
+  `viewers`. `shell_app(action="deploy", dir=…)` uploads the files that are
+  new or changed, deletes the ones that are gone, and records the app in the
+  `apps` table with the chat and real thread it came from. There is no
+  backend process: `backend` in `app.json` is refused. Symlinks are refused
+  and dotfiles left out at upload.
+- **Nothing listens here.** The daemon only makes outbound requests, so
+  there is no tunnel to keep alive and a restart changes nothing a visitor
+  sees.
+- **Platform calls** under `/<agent>/<app>/_shell/`: `whoami`, shared
+  key/value `data`, and `event`. The agent reads and writes the same data
+  with `shell_app(action="data_…")`.
+- **Events.** The daemon asks the host for new events every 20 seconds,
+  writes each as a row in `app_events` (one row per event id), and only then
+  tells the host to drop them. They are reported as one turn per app per
+  quiet period (2 minutes, at most 10 after the first), sender `app-event`,
+  in the app's chat and thread. The turn follows the job-exit rules above;
+  rows are marked delivered only after it. What people do while the daemon
+  is down waits on the host.
+
+Not covered: versions of an app, a server of the app's own, and isolation
+between apps (all apps share one browser origin).
+
 ## Browser handoffs
 
 Design: `docs/DESIGN-BROWSER-HANDOFF.md`. Lets an agent hand its browser tab to

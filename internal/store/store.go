@@ -887,6 +887,11 @@ func (s *Store) migrate() error {
 	// note arrived after browser_handoffs shipped (Done carries a note).
 	s.db.Exec(`ALTER TABLE browser_handoffs ADD COLUMN note TEXT NOT NULL DEFAULT ''`)
 
+	// apps, app_data, app_events — agent-hosted apps (internal/store/apps.go).
+	if _, err := s.db.Exec(appsSchema); err != nil {
+		return err
+	}
+
 	return nil
 }
 

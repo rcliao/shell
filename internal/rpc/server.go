@@ -19,6 +19,7 @@ import (
 
 	pm "github.com/rcliao/shell-pm"
 	tunnel "github.com/rcliao/shell-tunnel"
+	"github.com/rcliao/shell/internal/apps"
 	"github.com/rcliao/shell/internal/browserhandoff"
 	"github.com/rcliao/shell/internal/memory"
 	"github.com/rcliao/shell/internal/scheduler"
@@ -54,6 +55,7 @@ type Server struct {
 	pmMgr           *pm.Manager
 	tunnelMgr       *tunnel.Manager
 	browserMgr      *browserhandoff.Manager
+	appsMgr         *apps.Manager
 	store           *store.Store
 	memory          *memory.Memory
 	taskStore       *transcript.TaskStore // shared task store for delegation
@@ -101,6 +103,7 @@ type Config struct {
 	PMMgr         *pm.Manager
 	TunnelMgr     *tunnel.Manager
 	BrowserMgr    *browserhandoff.Manager // nil when browser handoffs are disabled
+	AppsMgr       *apps.Manager           // nil when agent-hosted apps are disabled
 	Store         *store.Store
 	Memory        *memory.Memory
 	TaskStore     *transcript.TaskStore // shared task store
@@ -183,6 +186,7 @@ func New(cfg Config) *Server {
 		pmMgr:           cfg.PMMgr,
 		tunnelMgr:       cfg.TunnelMgr,
 		browserMgr:      cfg.BrowserMgr,
+		appsMgr:         cfg.AppsMgr,
 		store:           cfg.Store,
 		memory:          cfg.Memory,
 		taskStore:       cfg.TaskStore,
@@ -269,6 +273,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("POST /pm", s.handlePM)
 	mux.HandleFunc("POST /tunnel", s.handleTunnel)
 	mux.HandleFunc("POST /browser", s.handleBrowser)
+	mux.HandleFunc("POST /app", s.handleApp)
 	mux.HandleFunc("POST /relay", s.handleRelay)
 	mux.HandleFunc("POST /schedule", s.handleSchedule)
 	mux.HandleFunc("POST /schedules", s.handleSchedules)

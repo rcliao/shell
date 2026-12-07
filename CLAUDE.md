@@ -16,6 +16,7 @@ The daemon writes `~/.shell/mcp.json` and passes `--mcp-config` to Claude CLI.
 | `shell_pm` | Process manager: start, stop, list, logs, remove background processes |
 | `shell_tunnel` | HTTP tunnels: start, stop, list via Cloudflare quick tunnels |
 | `shell_relay` | Send messages/photos to other Telegram chats |
+| `shell_app` | Publish a static web app at a stable link behind the family login, with shared storage; page events come back as a turn |
 | `shell_browser` | Hand a browser session's tab to a person (captcha/approval/login) or share a live view; tailnet-only link, agent resumed on Done |
 
 **NEVER run long-running processes directly via Bash** — always use `shell_pm`.
@@ -28,6 +29,12 @@ the agent a turn in the originating chat when the process exits
 1. Write app files
 2. `shell_pm(action="start", name="web", command="node server.js", dir="/path")` — starts in background
 3. `shell_tunnel(action="start", port="8080")` — expose via public URL
+
+That link is public and changes on every restart. For a page the family
+uses, write a folder with `app.json` and static files and call
+`shell_app(action="deploy", dir=…)`: the page is published to the apps host
+and stays up when this machine is off
+(`docs/ARCHITECTURE.md`, Agent-hosted apps; owner setup in `docs/APPS-SETUP.md`).
 
 Requires `"pm": {"enabled": true}` and `"tunnel": {"enabled": true}` in config.
 Cloudflared must be installed (`brew install cloudflared`).

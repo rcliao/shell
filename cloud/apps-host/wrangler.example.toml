@@ -1,0 +1,37 @@
+# Template for the apps host's deploy config (docs/APPS-SETUP.md).
+# Copy it to ~/.shell/app-host/wrangler.toml and fill it in there: the real
+# hostname, ids and login settings do not belong in this repository.
+#
+#   npx wrangler deploy --config ~/.shell/app-host/wrangler.toml
+
+name = "apps-host"
+main = "/ABSOLUTE/PATH/TO/shell/cloud/apps-host/src/worker.js"
+compatibility_date = "2026-11-01"
+
+# The daemon publishes through the workers.dev address, which has no login in
+# front. The Worker itself refuses every page request without a valid login
+# token and every admin request without an agent's token.
+workers_dev = true
+
+# People open apps here. A login (Cloudflare Access) application must cover
+# this hostname.
+routes = [{ pattern = "apps.example.com", custom_domain = true }]
+
+[vars]
+# The login team: tokens are issued by https://<ACCESS_TEAM>.cloudflareaccess.com
+ACCESS_TEAM = "your-team"
+# The login application's audience tag. While it is empty the host serves nobody.
+ACCESS_AUD = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "apps-host"
+database_id = "from: npx wrangler d1 create apps-host"
+
+[[kv_namespaces]]
+binding = "FILES"
+id = "from: npx wrangler kv namespace create apps-host-files"
+
+# One secret, set with `npx wrangler secret put ADMIN_TOKENS --config …`:
+# a JSON object of agent name → that agent's token (24 characters or more),
+#   {"one": "…", "two": "…"}

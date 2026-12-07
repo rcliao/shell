@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -94,17 +95,65 @@ Typical web app workflow:
 2. shell_pm start → starts server in background
 3. shell_tunnel start → exposes via public URL`
 
+// appsInstructions is added when this agent hosts apps (SHELL_APPS=1, set by
+// the daemon in the MCP config when "apps" is enabled and complete). It comes
+// last so that it overrides the quick-tunnel workflow above.
+const appsInstructions = `
+shell_app — publish a web app for the family at a stable link that opens only
+after their login and stays up when this machine is off. Write a folder:
+  app.json          {"name": "trip", "static": "site"}
+  site/index.html   plus any other files (css, js, images)
+then shell_app(action="deploy", dir=<absolute folder>) returns the link. An
+app is static files only: there is no server of your own, and "backend" in
+app.json is refused. Pages get what a server would give them from built-in
+calls, with relative URLs (the app lives under /<agent>/<name>/):
+  GET  _shell/whoami                    {"user": …} — who is viewing, from the login
+  GET/PUT/DELETE _shell/data/<key>      shared JSON storage; PUT body is the JSON value
+  GET  _shell/data?prefix=<p>           list stored items
+  POST _shell/event {"kind","text"}     tell you something happened
+Send Content-Type: application/json on PUT and POST. After events you get one
+"[App … events …]" turn in the chat that deployed the app, batched over a
+couple of minutes. You can read and write the same storage with
+shell_app(action="data_list" | "data_get" | "data_put" | "data_delete"), so a
+page can show content you update without a redeploy. The published page is a
+copy: after editing files, deploy again. Dotfiles are never published.
+
+A shell_tunnel link is PUBLIC (anyone who has it can open it) and changes on
+every restart, so it suits a throwaway demo, not a page the family uses.
+For a page the family will use, this replaces the workflow above: write the
+app folder with app.json, then shell_app deploy. Keep shell_pm + shell_tunnel
+for a throwaway public demo or for something that needs its own server.`
+
+// appsEnabled asks the daemon whether agent-hosted apps are on for this
+// agent. Asked once, over the socket: the answer must not depend on the
+// environment the CLI hands this process, which carries the chat variables
+// every other tool needs.
+func (c *rpcClient) appsEnabled(ctx context.Context) bool {
+	c.appsOnce.Do(func() {
+		_, err := c.call(ctx, "/app", map[string]any{"action": "list"})
+		c.appsOn = err == nil
+	})
+	return c.appsOn
+}
+
+func instructions(apps bool) string {
+	if apps {
+		return serverInstructions + "\n" + appsInstructions
+	}
+	return serverInstructions
+}
+
 // Serve starts the MCP server on stdio, blocking until the connection closes.
 // sockPath is the bridge RPC Unix socket used for PM and tunnel operations.
 func Serve(ctx context.Context, sockPath string) error {
+	client := &rpcClient{sockPath: sockPath}
 	server := gomcp.NewServer(&gomcp.Implementation{
 		Name:    "shell",
 		Version: "1.0.0",
 	}, &gomcp.ServerOptions{
-		Instructions: serverInstructions,
+		Instructions: instructions(client.appsEnabled(ctx)),
 	})
 
-	client := &rpcClient{sockPath: sockPath}
 	registerTools(server, client)
 
 	transport := &gomcp.StdioTransport{}
@@ -114,9 +163,18 @@ func Serve(ctx context.Context, sockPath string) error {
 // rpcClient makes HTTP requests to the bridge RPC server over a Unix socket.
 type rpcClient struct {
 	sockPath string
+
+	appsOnce sync.Once
+	appsOn   bool
 }
 
 func (c *rpcClient) call(ctx context.Context, endpoint string, body any) (map[string]any, error) {
+	return c.callWithin(ctx, endpoint, body, 60*time.Second)
+}
+
+// callWithin is call with its own time limit, for the few calls that can
+// take longer than a minute.
+func (c *rpcClient) callWithin(ctx context.Context, endpoint string, body any, limit time.Duration) (map[string]any, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -128,7 +186,7 @@ func (c *rpcClient) call(ctx context.Context, endpoint string, body any) (map[st
 				return net.Dial("unix", c.sockPath)
 			},
 		},
-		Timeout: 60 * time.Second,
+		Timeout: limit,
 	}
 
 	resp, err := httpClient.Post("http://bridge"+endpoint, "application/json", bytes.NewReader(data))
@@ -191,6 +249,11 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 		}
 		return textResult(fmt.Sprintf("%v", result["result"])), nil
 	})
+
+	// shell_app — apps hosted behind the family login
+	if client.appsEnabled(context.Background()) {
+		registerAppTool(server, client)
+	}
 
 	// shell_tunnel — HTTP tunnels
 	server.AddTool(&gomcp.Tool{
@@ -586,4 +649,49 @@ func jsonText(v any) string {
 		return fmt.Sprintf("%v", v)
 	}
 	return string(b)
+}
+
+// registerAppTool adds shell_app (agent-hosted apps, docs/DESIGN-AGENT-APPS.md).
+func registerAppTool(server *gomcp.Server, client *rpcClient) {
+	server.AddTool(&gomcp.Tool{
+		Name: "shell_app",
+		Description: "Publish a static web app for the family at a stable link that opens only after their login and stays up when this machine is off. " +
+			"deploy uploads the folder that holds app.json; pages use built-in calls for who is viewing, shared storage and telling you what happened. " +
+			"When someone acts on a page that posts events you get an \"[App … events …]\" turn in the chat that deployed it.",
+		InputSchema: schema([]string{"action"}, map[string]map[string]any{
+			"action": prop("string", "deploy (publish or update, needs dir), list, stop (take offline, keep everything), start, remove (delete the published app, its stored data and unreported events; local files stay), data_list, data_get, data_put, data_delete (the app's shared storage)"),
+			"dir":    prop("string", "Absolute path of the folder that holds app.json (deploy)"),
+			"name":   prop("string", "App name (everything but deploy and list)"),
+			"key":    prop("string", "Storage key (data_get/data_put/data_delete), or a key prefix (data_list, optional)"),
+			"value":  prop("string", "The value to store, as JSON text (data_put)"),
+		}),
+	}, func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
+		var p struct {
+			Action string `json:"action"`
+			Dir    string `json:"dir"`
+			Name   string `json:"name"`
+			Key    string `json:"key"`
+			Value  string `json:"value"`
+		}
+		if err := unmarshalArgs(req, &p); err != nil {
+			return errResult(err.Error()), nil
+		}
+		chat := currentChatID()
+		if p.Action == "deploy" && chat == 0 {
+			return errResult("shell_app deploy needs a chat to report page events to; this turn has none"), nil
+		}
+		thread, _ := strconv.ParseInt(os.Getenv("SHELL_MESSAGE_THREAD_ID"), 10, 64)
+		// A deploy uploads files; a large app on a slow link takes minutes.
+		limit := 60 * time.Second
+		if p.Action == "deploy" {
+			limit = 15 * time.Minute
+		}
+		result, err := client.callWithin(ctx, "/app", map[string]any{
+			"action": p.Action, "dir": p.Dir, "name": p.Name, "key": p.Key, "value": p.Value, "chat_id": chat, "thread_id": thread,
+		}, limit)
+		if err != nil {
+			return errResult(err.Error()), nil
+		}
+		return textResult(fmt.Sprintf("%v", result["result"])), nil
+	})
 }
