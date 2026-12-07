@@ -63,6 +63,7 @@ type Bot struct {
 	dedup    func(chatID, threadID int64, text string) bool
 	mentions *Mentions
 	peers    *Peers
+	onThread func(ThreadEvent)
 
 	// Edits and pins name a message but not its channel (the outbound
 	// interface was cut to Telegram, where chat + message id is enough). A
@@ -93,6 +94,9 @@ type Options struct {
 	Peers *Peers
 	// ReplyButtons puts Regenerate / Remember buttons under each reply.
 	ReplyButtons bool
+	// OnThread hears what people do to forum posts with Discord's own
+	// controls (threads.go). Each event is delivered on its own goroutine.
+	OnThread func(ThreadEvent)
 	// Steer folds a message sent during a turn into that turn; StopButton
 	// puts a Stop button on the placeholder (steer.go).
 	Steer      bool
@@ -134,6 +138,17 @@ func NewBot(token string, opts Options) (*Bot, error) {
 	// closes the gateway, but a turn in flight must finish (the Telegram
 	// handler detaches the same way). discordgo runs each handler in its own
 	// goroutine, so a long turn never stalls the gateway.
+	s.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadCreate) {
+		if t.NewlyCreated { // also sent when the bot is merely added to a thread
+			b.handleThread(ThreadCreated, t.Channel, nil)
+		}
+	})
+	s.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadUpdate) {
+		b.handleThread(ThreadUpdated, t.Channel, t.BeforeUpdate)
+	})
+	s.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadDelete) {
+		b.handleThread(ThreadDeleted, t.Channel, nil)
+	})
 	s.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageCreate) {
 		b.handler.HandleMessage(context.Background(), m.Message)
 	})
@@ -152,6 +167,7 @@ func newBot(a api, opts Options) *Bot {
 		addr:        opts.Addresses,
 		mentions:    opts.Mentions,
 		peers:       opts.Peers,
+		onThread:    opts.OnThread,
 		msgChannel:  map[int]string{},
 		msgCapacity: 5000,
 	}

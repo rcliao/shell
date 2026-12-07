@@ -387,9 +387,12 @@ func (b *Bridge) unboundThreadHint(chatID, threadID int64) string {
 	if !hasArea {
 		return ""
 	}
-	return fmt.Sprintf("[Thread] This thread (%d) is none of your projects. If it is a post in one of your areas' forums, "+
-		"another agent's project lives here: before doing project work in it, run `project join --thread %d` "+
-		"(it registers your own row for this post). Otherwise treat it as ordinary conversation.", threadID, threadID)
+	// A post that has a shared record never gets here: its row is made
+	// before the turn (SetThreadSync). This is for a post nobody has
+	// registered yet.
+	return fmt.Sprintf("[Thread] This thread (%d) is none of your projects. If it is a post in one of your areas' forums "+
+		"and you are asked to do project work in it, run `project join --thread %d` first "+
+		"(it registers the post as a project). Otherwise treat it as ordinary conversation.", threadID, threadID)
 }
 
 // sharedNotesLine asks the agent to fold its own notes into a doc it now

@@ -59,6 +59,7 @@ type Bridge struct {
 	// activeTurns maps a conversation to the session its running turn is in
 	// (absorb.go), for steering and stopping it.
 	activeTurns activeTurnKeys
+	threadSync  func(chatID, threadID int64) string
 	turnCount   atomic.Int32
 
 	proc      process.Agent
@@ -358,6 +359,10 @@ func (b *Bridge) registerSystemCancel(key process.SessionKey, cancel context.Can
 }
 
 // SetTransport sets the transport used to push messages/photos to users.
+// SetThreadSync sets what refreshes a project row from the shared project
+// record before a turn in its thread (rpc.Server.SyncThread).
+func (b *Bridge) SetThreadSync(fn func(chatID, threadID int64) string) { b.threadSync = fn }
+
 func (b *Bridge) SetTransport(t Transport) {
 	b.transport = t
 }
@@ -978,6 +983,12 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 		}
 		run("channel_b", func() { channelBPrefix = b.buildPerTurnBlocks(ctx, chatID, threadID, sessThread, userMsg) })
 		run("projects", func() {
+			// Bring this agent's row for the thread in line with the
+			// record every agent shares, making the row if there is none,
+			// before the block below describes it.
+			if b.threadSync != nil && threadID >= discordThreadFloor {
+				b.threadSync(chatID, threadID)
+			}
 			if laneBlock != "" {
 				projectsBlock = laneBlock
 			} else {

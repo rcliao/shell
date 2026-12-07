@@ -199,6 +199,9 @@ active project should live in an area.
   so the post stays the one shared record. Tell people where it is (`<#thread id>`).
 - `project join --thread <post id>` — you're in a post you don't track yet
   (your block says so): register it as your own project before working on it.
+  Rarely needed: a post another agent registered, or one a person opened in an
+  area's forum, becomes your project on its own, and its title, stage and
+  status follow what anyone sets, in Discord or with these commands.
 - `project move <slug> --area <area> [--stage <s>] [--place auto] [--content <text>]`
   — file an existing project under an area.
 - `project stage <slug> --stage <s>` — its step, shown as the post's tag.

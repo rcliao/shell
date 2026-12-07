@@ -390,6 +390,62 @@ Added 2026-09-29. Evidence from the first day of shared docs:
 per-session "seen" tracking; running the eval automatically inside the
 weekly review turn.
 
+## Part 5: one record per post, and Discord's own controls
+
+Built 2026-12-06 (review: `docs/REVIEW-DISCORD-MULTI-USER-MULTI-BOT.md`, gaps T1 and T2).
+
+**Why.** Each agent keeps its project rows in its own database. A stage or status one agent set never reached
+the other, an agent had a row for a post only if it remembered `project join`, and nothing a person did to a
+post in Discord (rename, tag, close, reopen, delete) reached any row.
+
+**Data model.** One file per post, `<shared root>/project-records/<thread id>.json` (`internal/project/record.go`):
+
+| Field | Meaning |
+|---|---|
+| `thread_id`, `chat_id` | The post and the chat it belongs to |
+| `forum` | The area's place ref (`discord:<forum id>`). Area slugs are per agent; the forum is not |
+| `title`, `emoji`, `stage`, `status` | The fields every agent must agree on |
+| `seeded` | The record was made at rollout for an older post: title, emoji and stage read from the post itself, status from the first agent's row. That status is not pushed to other agents until someone sets one on purpose, and an empty seeded field never blanks a row |
+| `closed_in_discord` | The project is archived because a person closed its post |
+| `updated_at`, `updated_by` | Last writer |
+
+It is written under one lock file shared by every agent. It is not inside the post's doc folder, because
+`LinkShared` reads that folder's existence as "a doc is already here". Per-agent fields (lane, research
+schedule, export) stay in the row.
+
+**Data flow.**
+
+1. *An agent changes a project* (`create`, `join`, `move`, `stage`, `status`): the RPC handler publishes only
+   what changed. A stage change from an agent whose own row is paused does not pause the project for everyone.
+2. *A person uses Discord* on a post in an area's forum: the gateway sends a thread event to every agent
+   (`internal/discord/threads.go`). Each agent writes the same change to the record; repeats are dropped.
+   - rename: title and emoji
+   - tag change: stage (the first tag)
+   - close or delete: status `archived`
+   - reopen: `active`, but only for a project a person closed in Discord. A project an agent archived stays
+     archived: any message in its post reopens the thread, and that is nobody's decision
+   - a new post by a person: a record at once
+   - Discord closing a quiet post (archived no sooner than its auto-archive duration after its last message)
+     changes nothing
+   - an update that cannot say what changed (no earlier gateway state) changes only the archive state
+   - a post an agent opened is left to that agent, which publishes once its row is bound
+3. *A row catches up* (`rpc.Server.SyncThread`): after every thread event, and before every turn in the thread.
+   Title, emoji, stage and status are copied from the record; the research schedule follows a status change.
+   An agent with no row for the post gets one, in the area whose forum the record names, with no research
+   schedule, exactly as `project join` made it. No row is made when the post is archived, when the agent has
+   no area on that forum, or when it already has a project of that title in the area.
+4. *Startup* (`SeedRecords`): every active project post of this agent gets a record if it has none, read from
+   the post (`ThreadInfo`). A post that cannot be read is not seeded.
+
+**Interfaces.** `discord.Options.OnThread`, `rpc.Server.SeedRecords / SyncThread / ThreadEvent`,
+`bridge.SetThreadSync`. No new command. `project join` still works and is now only needed for a post that
+has no record (nobody registered it and no person opened it while the agents were running).
+
+**Not done.** A person closing a post that has been quiet longer than its auto-archive duration reads as
+Discord's own timer and is ignored; `project status archived` still works. A rename by an agent (there is no rename action). Thread events missed while a daemon is down
+are not replayed; the next event or turn in the post catches the row up from the record, but a change no
+running agent heard is not in the record.
+
 ## Evidence
 
 - `store.Project` today has no parent or kind. `MessageThreadID` is

@@ -365,6 +365,7 @@ func (s *Server) projectCreate(w http.ResponseWriter, req ProjectRequest) {
 	// After the scaffold (a scaffold-only doc leaves no notes) and after the
 	// research schedule (ownership follows research).
 	s.linkShared(p)
+	s.publishRecord(p, recordNew)
 	s.refreshProjectHome(p.ChatID)
 	writeJSON(w, resp)
 }
@@ -535,6 +536,7 @@ func (s *Server) projectStatus(w http.ResponseWriter, req ProjectRequest) {
 	// Lifecycle side effects: the research schedule follows the status, and
 	// the pinned home reflects the new list.
 	s.syncResearchSchedule(p, p.Status)
+	s.publishRecord(p, recordStatus)
 	s.refreshProjectHome(p.ChatID)
 	resp := projectJSON(*p)
 	// An archived project in an area closes its own place.
