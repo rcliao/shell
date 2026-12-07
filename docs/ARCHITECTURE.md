@@ -983,7 +983,15 @@ row. **The post is the shared record** between the per-agent registries:
 `--place auto` joins an open post with the same title (`FindThread`), and
 `project join --thread <post>` registers an agent's own row for another
 agent's post (`ThreadInfo`: title, forum, tag). A turn in a Discord thread
-that is none of the agent's projects gets a one-line join hint. The weekly
+that is none of the agent's projects gets a one-line join hint.
+**One record per post** (`internal/project/record.go`, `internal/rpc/records.go`;
+`docs/DESIGN-PROJECT-AREAS.md` part 5): title, emoji, stage and status live in
+`<shared root>/project-records/<thread>.json`, written under a lock every agent
+shares. An agent's own change publishes the field it changed; a person's rename,
+tag change, close, reopen or delete of a post reaches it through Discord thread
+events (`internal/discord/threads.go`); each agent's row is refreshed from it
+after an event and before a turn in the thread, and an agent with no row for a
+recorded post gets one without `project join`. The weekly
 review lists the agent's areas and its active projects that have no area,
 so it can propose homes; a new area needs a person's yes, a post does not.
 

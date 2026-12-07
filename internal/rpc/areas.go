@@ -170,6 +170,7 @@ func (s *Server) projectStage(w http.ResponseWriter, req ProjectRequest) {
 			resp["warning"] = "stage saved, but the place's tag was not updated: " + err.Error()
 		}
 	}
+	s.publishRecord(p, recordStage)
 	s.refreshOpener(p, "")
 	s.refreshProjectHome(p.ChatID)
 	writeJSON(w, resp)
@@ -228,6 +229,10 @@ func (s *Server) projectMove(w http.ResponseWriter, req ProjectRequest) {
 		}
 	}
 	s.linkShared(p)
+	s.publishSlug(p.Slug, recordNew)
+	if req.Stage != "" {
+		s.publishSlug(p.Slug, recordStage)
+	}
 	for k, v := range projectJSON(*p) {
 		resp[k] = v
 	}
@@ -366,6 +371,7 @@ func (s *Server) projectJoin(w http.ResponseWriter, req ProjectRequest) {
 	if fresh, err := s.store.GetProjectBySlug(p.Slug); err == nil && fresh != nil {
 		p = fresh
 	}
+	s.publishRecord(p, recordNew)
 	s.linkShared(p)
 	slog.Info("rpc: project joined a post", "slug", p.Slug, "thread", p.MessageThreadID, "area", area.Slug)
 	s.refreshProjectHome(p.ChatID)

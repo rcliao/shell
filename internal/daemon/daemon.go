@@ -547,6 +547,9 @@ func New(cfg config.Config) (*Daemon, error) {
 	// sessions onto the note once. The mention names are the family's
 	// canonical ids, resolved to Discord users through the manual links.
 	var discordMentions *discord.Mentions
+	// Set once the RPC server exists; thread events before that are dropped
+	// (the gateway is not connected yet).
+	var onThread func(discord.ThreadEvent)
 	var discordPeers *discord.Peers
 	if cfg.Discord.Enabled {
 		byName := map[string]string{}
@@ -765,10 +768,15 @@ func New(cfg config.Config) (*Daemon, error) {
 			Peers:               discordPeers,
 			ReplyButtons:        cfg.Discord.ReplyButtons,
 			Steer:               cfg.Discord.Steer,
-			StopButton:          cfg.Discord.StopButton,
-			AnswerButtons:       cfg.Discord.AnswerButtons,
-			Addresses:           addr,
-			Bridge:              br,
+			OnThread: func(ev discord.ThreadEvent) {
+				if onThread != nil {
+					onThread(ev)
+				}
+			},
+			StopButton:    cfg.Discord.StopButton,
+			AnswerButtons: cfg.Discord.AnswerButtons,
+			Addresses:     addr,
+			Bridge:        br,
 			Agent: discord.AgentConfig{
 				Aliases:              append([]string(nil), cfg.Agent.Aliases...),
 				PeerAliases:          append([]string(nil), peerAliases...),
@@ -958,6 +966,23 @@ func New(cfg config.Config) (*Daemon, error) {
 		QuietHourEnd:       cfg.Scheduler.QuietHourEnd,
 		GoalJudge:          goalJudge(st, proc.ChildEnv),
 	})
+	// The shared project record (docs/DESIGN-PROJECT-AREAS.md, part 5): posts
+	// from before it get a record, a turn in a post refreshes this agent's
+	// row from it, and what people do to a post in Discord reaches it.
+	rpcSrv.SeedRecords()
+	br.SetThreadSync(rpcSrv.SyncThread)
+	onThread = func(ev discord.ThreadEvent) {
+		forum := ""
+		if ev.ForumID != "" {
+			forum = "discord:" + ev.ForumID
+		}
+		rpcSrv.ThreadEvent(rpc.ThreadEvent{
+			Kind: ev.Kind, ChatID: ev.ChatID, ThreadID: ev.ThreadID, Forum: forum,
+			Title: ev.Title, Tags: ev.Tags, Archived: ev.Archived,
+			TitleChanged: ev.TitleChanged, TagsChanged: ev.TagsChanged, ArchiveChanged: ev.ArchiveChanged,
+			AutoArchived: ev.AutoArchived, ByAgent: ev.ByAgent,
+		})
+	}
 
 	// Initialize scheduler if enabled.
 	//
