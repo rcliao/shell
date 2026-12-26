@@ -1211,29 +1211,33 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 		}
 		return AgentResponse{}, fmt.Errorf("claude: %w", err)
 	}
-	// The CLI reports an upstream API failure as a normal turn whose whole
-	// reply is "API Error: 500 …" (stop_reason end_turn). Those reached a
-	// family chat verbatim (2 in 30 days). Retry once; if it fails again, a
-	// person gets a short honest notice instead of the raw error. A journal
-	// keeps the raw text for the record.
-	if result.StopReason != process.StopCancelled && isCLIAPIError(result.Text) {
-		slog.Warn("turn: CLI API error as reply, retrying once", "chat_id", chatID, "error", head(result.Text, 120))
+	// The CLI reports an upstream failure, an expired login or a usage limit as
+	// a normal turn whose whole reply is the error text (stop_reason end_turn),
+	// and those reached a chat verbatim. Retry an API error once; the other two
+	// cannot be fixed by a retry. A person then gets a short honest notice
+	// instead of the raw error. A journal keeps the raw text for the record.
+	if notice, retryable, isErr := cliErrorNotice(result.Text); isErr && result.StopReason != process.StopCancelled {
+		slog.Warn("turn: CLI error as reply", "chat_id", chatID, "retryable", retryable, "error", head(result.Text, 120))
 		// Retry only a turn that did nothing: re-running one that already
 		// called tools could repeat a write.
 		retried := false
-		if len(result.ToolCalls) == 0 {
+		if retryable && len(result.ToolCalls) == 0 {
 			select {
 			case <-time.After(apiErrorRetryDelay):
 			case <-ctx.Done():
 			}
-			if retry, rerr := send(); rerr == nil && !isCLIAPIError(retry.Text) {
-				result, retried = retry, true
+			if retry, rerr := send(); rerr == nil {
+				if retryNotice, _, stillErr := cliErrorNotice(retry.Text); stillErr {
+					notice = retryNotice
+				} else {
+					result, retried = retry, true
+				}
 			}
 		}
 		if !retried && !isJournalTurn(isHeartbeat, chatID, senderName) {
-			slog.Warn("turn: CLI API error persisted, sending notice", "chat_id", chatID)
-			result.Text = apiErrorNotice
-			result.TextSegments = []string{apiErrorNotice}
+			slog.Warn("turn: CLI error persisted, sending notice", "chat_id", chatID)
+			result.Text = notice
+			result.TextSegments = []string{notice}
 		}
 	}
 	// How the turn ended, on every turn. Until this, "did that session end
