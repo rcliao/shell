@@ -1324,11 +1324,19 @@ func (m *Memory) HeartbeatContext(ctx context.Context, chatID int64, budget int)
 	var result *agentmemory.ContextResult
 	var err error
 	if prof.AgentNS != "" {
+		// The filter requires every tag. Learnings stored from the system
+		// chat carry no chat tag (StoreHeartbeatLearning), so asking for
+		// chat:0 there would match nothing.
+		tags := []string{"heartbeat"}
+		if chatID != 0 {
+			tags = append(tags, chatTag(chatID))
+		}
 		result, err = m.store.Context(ctx, agentmemory.ContextParams{
-			NS:     prof.AgentNS,
-			Query:  "heartbeat patterns insights",
-			Tags:   []string{"heartbeat", chatTag(chatID)},
-			Budget: budget,
+			NS:      prof.AgentNS,
+			Query:   "heartbeat patterns insights",
+			Tags:    tags,
+			TagMode: "filter", // ghost's default is a boost, which lets untagged memories in
+			Budget:  budget,
 		})
 	} else {
 		result, err = m.store.Context(ctx, agentmemory.ContextParams{
@@ -1443,10 +1451,11 @@ func (m *Memory) BehavioralContext(ctx context.Context, chatID int64, budget int
 		ns = legacyNamespace(chatID)
 	}
 	result, err := m.store.Context(ctx, agentmemory.ContextParams{
-		NS:     ns,
-		Query:  "behavioral improvements response patterns user interaction",
-		Tags:   []string{"behavioral"},
-		Budget: budget,
+		NS:      ns,
+		Query:   "behavioral improvements response patterns user interaction",
+		Tags:    []string{"behavioral"},
+		TagMode: "filter", // learnings only; ghost's default is a boost
+		Budget:  budget,
 	})
 	if err != nil {
 		slog.Warn("behavioral context fetch failed", "error", err)
