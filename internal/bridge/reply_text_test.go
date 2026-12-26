@@ -119,21 +119,33 @@ func TestReviewRepliesAreFilteredLikeUserText(t *testing.T) {
 	}
 }
 
-func TestIsCLIAPIError(t *testing.T) {
-	for _, s := range []string{
-		"API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
-		"  API Error: 529 Overloaded.",
+func TestCLIErrorNotice(t *testing.T) {
+	for _, tc := range []struct {
+		text, notice string
+		retryable    bool
+	}{
+		{"API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.", apiErrorNotice, true},
+		{"  API Error: 529 Overloaded.", apiErrorNotice, true},
+		{"Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.", loginErrorNotice, false},
+		{"Failed to authenticate. API Error: 401 Invalid authentication credentials", loginErrorNotice, false},
+		{"You've hit your session limit · resets 9:40pm (America/Los_Angeles)", usageLimitNotice, false},
+		{"You've hit your weekly limit · resets Aug 24 at 6pm (America/Los_Angeles)", usageLimitNotice, false},
+		{"You've hit your limit · resets 6pm (America/Los_Angeles)", usageLimitNotice, false},
 	} {
-		if !isCLIAPIError(s) {
-			t.Errorf("not detected: %q", s)
+		notice, retryable, isErr := cliErrorNotice(tc.text)
+		if !isErr || notice != tc.notice || retryable != tc.retryable {
+			t.Errorf("%q: got (%q, %v, %v)", tc.text, notice, retryable, isErr)
 		}
 	}
 	for _, s := range []string{
 		"The API Error: 500 you saw earlier was on their side; the reminder is set.",
 		"API Error: " + strings.Repeat("x", 900), // too long to be the synthetic line
+		"You've hit your step goal, nice walk!",
+		"You've hit your weekly limit of two desserts.",
+		"Failed to authenticate with the printer, so I used the other one.",
 		"",
 	} {
-		if isCLIAPIError(s) {
+		if _, _, isErr := cliErrorNotice(s); isErr {
 			t.Errorf("false positive: %q", s)
 		}
 	}

@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -91,10 +92,38 @@ var apiErrorRetryDelay = 5 * time.Second
 // Bilingual: the family writes in Traditional Chinese, the owner in English.
 const apiErrorNotice = "⚠️ AI 服務暫時出錯，請稍後再傳一次。\n(The AI service had a temporary error — please send that again in a moment.)"
 
-// isCLIAPIError: the whole reply is the CLI's synthetic API-error message.
-// Only a short reply that starts with it counts, so an answer that merely
-// mentions an API error is never replaced.
-func isCLIAPIError(text string) bool {
+// loginErrorNotice and usageLimitNotice replace the CLI errors a retry cannot
+// fix: "send that again" would be wrong advice until the login is renewed or
+// the limit resets.
+const (
+	loginErrorNotice = "⚠️ AI 服務的登入過期了，要重新登入後我才能回覆，之後請再傳一次。\n(My AI login has expired. I can't reply until it is renewed — please send that again afterwards.)"
+	usageLimitNotice = "⚠️ AI 服務的用量到上限了，要等重置後我才能回覆，之後請再傳一次。\n(I've reached the AI usage limit and can't reply until it resets — please send that again afterwards.)"
+)
+
+// The CLI's own wording, e.g. "Failed to authenticate: this login reached its
+// time limit…" and "You've hit your weekly limit · resets 6pm (…)". Matched
+// tightly, so a real answer that opens with similar words is left alone.
+var (
+	cliLoginErrorRe = regexp.MustCompile(`^Failed to authenticate[:.] `)
+	cliUsageLimitRe = regexp.MustCompile(`^You['’]ve hit your (\w+ )?limit\s*·\s*resets `)
+)
+
+// cliErrorNotice reports whether the whole reply is a synthetic CLI error, the
+// notice a person should read instead, and whether a retry could help. Only a
+// short reply that starts with the error counts, so an answer that merely
+// mentions one is never replaced.
+func cliErrorNotice(text string) (notice string, retryable, isError bool) {
 	t := strings.TrimSpace(text)
-	return strings.HasPrefix(t, "API Error:") && len(t) < 800
+	if len(t) >= 800 {
+		return "", false, false
+	}
+	switch {
+	case strings.HasPrefix(t, "API Error:"):
+		return apiErrorNotice, true, true
+	case cliLoginErrorRe.MatchString(t):
+		return loginErrorNotice, false, true
+	case cliUsageLimitRe.MatchString(t):
+		return usageLimitNotice, false, true
+	}
+	return "", false, false
 }
