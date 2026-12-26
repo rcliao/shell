@@ -81,7 +81,8 @@ Process Manager
   ▼
 Bridge (response processing — processResponse())
   ├─ [artifact type="image"]   → read file → collect Photo (skill output)
-  ├─ [noop]                    → suppress heartbeat output
+  ├─ [noop]                    → drop the whole reply; a long answer to a
+  │                              person is logged and put on the agenda
   │
   │ log exchange to store + memory
   │ return AgentResponse{Text, Photos}
@@ -634,8 +635,10 @@ dedup id, with a one-line summary and a reference. With `events.spool` on
 `<agent dir>/events/inbox/*.json`, written by external producers such as a
 cron script, and moves each file to `done/` or `rejected/`. The agent marks
 events `done` or `ignored` with `shell_event`. `shell events list|inject`
-tests the path without a producer. Design:
-`docs/DESIGN-HEARTBEAT-AGENDA-EVENTS.md`.
+tests the path without a producer. The bridge adds one itself:
+`bridge/dropped_reply`, when a turn answered a person at length and also said
+`[noop]`, so the answer was not sent (`internal/bridge/dropped_reply.go`).
+Design: `docs/DESIGN-HEARTBEAT-AGENDA-EVENTS.md`.
 
 ## Weekly review and suggestions
 

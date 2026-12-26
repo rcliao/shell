@@ -1413,6 +1413,7 @@ func (b *Bridge) processResponse(ctx context.Context, chatID, threadID, sessID i
 	// ("this is for the other agent, staying quiet [noop]") leak that narration
 	// to the group. Blank it so the autonomous-noop suppression fires.
 	if noopMarkerRe.MatchString(response) {
+		b.noteDroppedReply(chatID, threadID, sessID, source, userMsg, result)
 		response = ""
 	}
 	// Paraphrased noop: the model sometimes writes a natural-language decline
