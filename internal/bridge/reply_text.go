@@ -101,10 +101,10 @@ const (
 )
 
 // The CLI's own wording, e.g. "Failed to authenticate: this login reached its
-// time limit…" and "You've hit your weekly limit · resets 6pm (…)". Matched
+// time limit…", "Not logged in · Please run /login" (the whole reply) and "You've hit your weekly limit · resets 6pm (…)". Matched
 // tightly, so a real answer that opens with similar words is left alone.
 var (
-	cliLoginErrorRe = regexp.MustCompile(`^Failed to authenticate[:.] `)
+	cliLoginErrorRe = regexp.MustCompile(`^(Failed to authenticate[:.] |Not logged in\s*·\s*Please run /login\.?$)`)
 	cliUsageLimitRe = regexp.MustCompile(`^You['’]ve hit your (\w+ )?limit\s*·\s*resets `)
 )
 
