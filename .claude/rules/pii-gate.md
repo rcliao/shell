@@ -40,3 +40,18 @@ Real identifiers belong in `~/.shell/`, which is not a git repository.
 The gate checks **staged** files. `git add` first, then run it — an unstaged
 change is invisible to it and it will say "nothing staged", which is not the
 same as "clean".
+
+## CI checks it again
+
+The `privacy` job in `.github/workflows/ci.yml` runs `scripts/check-pii.sh` on
+every commit of a pull request: added lines, file names and commit messages.
+The patterns are in `.github/pii-patterns.txt`. CI cannot read
+`~/.shell/pii-patterns.txt`, so the local gate still matters, and it is the only
+one that runs before the text is public. To run the CI check before pushing:
+
+```bash
+bash scripts/check-pii.sh origin/main HEAD
+```
+
+If it fails, rewrite the commit. A later commit that removes the text leaves it
+in the public history.
