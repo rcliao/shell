@@ -228,7 +228,7 @@ func isPersistenceTool(tc process.ToolCall) bool {
 		// 2026-09-25: 3 of 4 flagged "claimed a save with no write" were real
 		// plantlog writes). Reads of the same tools must not count.
 		for _, seg := range expandToolVars(shellSegments(cmd)) {
-			if isPlantlogWrite(seg) || isGoogleWrite(seg) {
+			if isPlantlogWrite(seg) || isGoogleWrite(seg) || isDocsyncWrite(seg) {
 				return true
 			}
 		}
@@ -292,6 +292,18 @@ func isPlantlogWrite(seg string) bool {
 		}
 	}
 	return true
+}
+
+// isDocsyncWrite: `docsync push <slug>` commits a project doc (it wraps
+// `project doc-write`); `docsync pull` and `docsync path` only read.
+func isDocsyncWrite(seg string) bool {
+	f := strings.Fields(seg)
+	for i, w := range f {
+		if (w == "docsync" || strings.HasSuffix(w, "/docsync")) && i+2 < len(f) && f[i+1] == "push" {
+			return true
+		}
+	}
+	return false
 }
 
 // googleWriteVerbs are the google skill / gog subcommands that change a doc,

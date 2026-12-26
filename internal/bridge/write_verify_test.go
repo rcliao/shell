@@ -315,6 +315,8 @@ func TestScriptWriteClassification(t *testing.T) {
 		`~/.shell/skills/google/scripts/google sheets append SHEETID "a,b"`,
 		`gog calendar create --title x --json --no-input --force`,
 		`ls; ~/.shell/agents/a/workspace/bin/plantlog fern "watered"`,
+		`~/.shell/agents/a/workspace/bin/docsync push trip 2>&1 | tail -3`,
+		`D=~/.shell/agents/a/workspace/bin/docsync; $D push trip --attribution "x"`,
 	}
 	reads := []string{
 		`~/.shell/agents/a/workspace/bin/plantlog list 2>&1 | head -40`,
@@ -323,6 +325,9 @@ func TestScriptWriteClassification(t *testing.T) {
 		`~/.shell/skills/google/scripts/google docs list-tabs DOCID`,
 		`gog docs cat DOCID --json`,
 		`ls -l ~/.shell/agents/a/workspace/bin/`,
+		`P=$(~/.shell/agents/a/workspace/bin/docsync pull trip); head -20 $P`,
+		`~/.shell/agents/a/workspace/bin/docsync path trip`,
+		`~/.shell/agents/a/workspace/bin/docsync push`,
 	}
 	for _, cmd := range writes {
 		if !isPersistenceTool(process.ToolCall{Name: "Bash", Input: map[string]any{"command": cmd}}) {
