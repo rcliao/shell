@@ -35,8 +35,13 @@ Do NOT query `~/.shell/shell.db` — that file is stale legacy data.
 
 - **schedules**: `id, chat_id, label, message, schedule, timezone, type` (once|cron)`, mode` (notify|prompt)`, next_run_at, last_run_at, enabled, created_at`
   — there is NO `name`, `cron`, `at`, or `next_run` column.
-- **sessions**: `id, chat_id, thread_id, claude_session_id, status, updated_at, ...`
-- **messages**: `id, session_id, role, content, created_at` (join sessions for chat_id)
+- **sessions**: `id, chat_id, message_thread_id, claude_session_id, status, updated_at, ...`
+  — the thread column is `message_thread_id`, NOT `thread_id`.
+- **messages**: `id, session_id, role, content, created_at` (no chat or thread
+  column: join sessions on `session_id` for both)
+- **tool_uses**: `id, chat_id, session_id, source, tool_name, detail, failed, duration_ms, created_at`
+- **outbound_sends**: `id, chat_id, thread_id, source, text_hash, suppressed, sent_at`
+  — here it IS `thread_id`, the time is `sent_at`, and the text is not stored.
 - **tasks** (shared store): `id, from_agent, to_agent, description, status, created_at, ...`
 
 ## Rules
