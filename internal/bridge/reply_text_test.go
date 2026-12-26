@@ -128,6 +128,7 @@ func TestCLIErrorNotice(t *testing.T) {
 		{"  API Error: 529 Overloaded.", apiErrorNotice, true},
 		{"Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.", loginErrorNotice, false},
 		{"Failed to authenticate. API Error: 401 Invalid authentication credentials", loginErrorNotice, false},
+		{"Not logged in · Please run /login", loginErrorNotice, false},
 		{"You've hit your session limit · resets 9:40pm (America/Los_Angeles)", usageLimitNotice, false},
 		{"You've hit your weekly limit · resets Aug 24 at 6pm (America/Los_Angeles)", usageLimitNotice, false},
 		{"You've hit your limit · resets 6pm (America/Los_Angeles)", usageLimitNotice, false},
@@ -142,6 +143,8 @@ func TestCLIErrorNotice(t *testing.T) {
 		"API Error: " + strings.Repeat("x", 900), // too long to be the synthetic line
 		"You've hit your step goal, nice walk!",
 		"You've hit your weekly limit of two desserts.",
+		"Not logged in · Please run /login is what the CLI prints when the token is gone.",
+		"Not logged in to the store yet, so the cart is empty.",
 		"Failed to authenticate with the printer, so I used the other one.",
 		"",
 	} {

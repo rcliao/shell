@@ -162,6 +162,11 @@ type Bridge struct {
 	consolidationMu         sync.Mutex
 	consolidationCandidates map[int64]string
 
+	// The current login or usage-limit outage: chats already sent a notice.
+	// See cli_outage.go.
+	outageMu      sync.Mutex
+	outageNoticed map[int64]bool
+
 	// Claude config for per-task model routing.
 	claudeCfg config.ClaudeConfig
 
@@ -1216,6 +1221,7 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 	// and those reached a chat verbatim. Retry an API error once; the other two
 	// cannot be fixed by a retry. A person then gets a short honest notice
 	// instead of the raw error. A journal keeps the raw text for the record.
+	var failure error
 	if notice, retryable, isErr := cliErrorNotice(result.Text); isErr && result.StopReason != process.StopCancelled {
 		slog.Warn("turn: CLI error as reply", "chat_id", chatID, "retryable", retryable, "error", head(result.Text, 120))
 		// Retry only a turn that did nothing: re-running one that already
@@ -1234,11 +1240,24 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 				}
 			}
 		}
-		if !retried && !isJournalTurn(isHeartbeat, chatID, senderName) {
-			slog.Warn("turn: CLI error persisted, sending notice", "chat_id", chatID)
-			result.Text = notice
-			result.TextSegments = []string{notice}
+		if retried {
+			b.noteTurnSuccess(result)
+		} else {
+			failure = failureForNotice(notice)
+			b.noteCLIFailure(failure)
+			if !isJournalTurn(isHeartbeat, chatID, senderName) {
+				// Every person who writes gets the notice. Scheduled turns get
+				// one per chat per outage: several can come due during it.
+				if failure != nil && !b.firstOutageNotice(chatID) && senderName == "scheduler" {
+					notice = ""
+				}
+				slog.Warn("turn: CLI error persisted", "chat_id", chatID, "notice", notice != "")
+				result.Text = notice
+				result.TextSegments = []string{notice}
+			}
 		}
+	} else {
+		b.noteTurnSuccess(result)
 	}
 	// How the turn ended, on every turn. Until this, "did that session end
 	// cleanly?" was unanswerable after the fact — a run cut short at a turn cap
@@ -1369,6 +1388,7 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 	// A turn stopped on request hands nothing off: half a reply is not a
 	// question for a peer.
 	resp.Stopped = stopped
+	resp.Failure = failure
 	if !isHeartbeat && !stopped {
 		b.maybeEnqueueA2A(chatID, threadID, resp.Text, a2aDepth, a2aFrom)
 	}

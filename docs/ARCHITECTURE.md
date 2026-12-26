@@ -247,6 +247,16 @@ preempted heartbeat is never retried: the next beat covers it. Before this
 (2026-10-04) a scheduled prompt preempted mid-turn was recorded `turn_failed`
 and lost (the 9/30 diary).
 
+The CLI reports an expired login or a reached usage limit as a normal reply, not
+an error. `cliErrorNotice` recognises the text and the turn returns
+`AgentResponse.Failure` (`bridge.ErrLoginExpired`, `bridge.ErrUsageLimit`;
+`internal/bridge/cli_outage.go`). A person who writes gets a notice each time.
+A scheduled prompt or heartbeat is recorded `turn_failed` and is not retried,
+and scheduled prompts post at most one notice per chat until a turn succeeds. A
+login failure also sends the owner chat one message, from the daemon without a
+model turn; the mark is in the `kv` table (`login_outage_notified`), so it
+survives a restart, and a successful turn clears it. Each agent sends its own.
+
 Environment variables set on Claude subprocess:
 - `SHELL_CHAT_ID` — current Telegram chat ID
 - `SHELL_BRIDGE_SOCK` — path to RPC Unix socket

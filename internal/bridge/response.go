@@ -8,6 +8,10 @@ type AgentResponse struct {
 	// Text is then whatever had been written before the stop.
 	Stopped bool
 
+	// Failure is set when the CLI could not run the turn at all: ErrLoginExpired
+	// or ErrUsageLimit. Text is then a notice (or empty), not an answer.
+	Failure error
+
 	// Text is the cleaned response with all directives stripped.
 	Text string
 

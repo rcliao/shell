@@ -1015,7 +1015,7 @@ func New(cfg config.Config) (*Daemon, error) {
 				return err
 			}
 			if bridge.IsSystemChat(chatID) {
-				return nil
+				return resp.Failure
 			}
 			for _, photo := range resp.Photos {
 				bot.SendPhoto(chatID, 0, photo.Data, photo.Caption)
@@ -1026,10 +1026,12 @@ func New(cfg config.Config) (*Daemon, error) {
 			// nightly "message text is empty" error.
 			if strings.TrimSpace(resp.Text) == "" {
 				slog.Info("scheduler prompt produced no text, nothing to send", "chat_id", chatID, "photos", len(resp.Photos))
-				return nil
+				return resp.Failure
 			}
 			bot.SendText(chatID, 0, resp.Text)
-			return nil
+			// The text may be the notice for a login or usage-limit failure:
+			// it is sent, and the run is still recorded as failed.
+			return resp.Failure
 		}
 		sched = scheduler.New(adapter, onNotify, onPrompt, cfg.Scheduler.Timezone)
 		sched.SetQuietHours(cfg.Scheduler.QuietHourStart, cfg.Scheduler.QuietHourEnd)
@@ -1055,6 +1057,9 @@ func New(cfg config.Config) (*Daemon, error) {
 			resp, err := br.HandleMessageStreaming(ctx, chatID, 0, msg, "heartbeat", nil, nil, nil)
 			if err != nil {
 				return "", err // agenda not committed: the next beat sees it again
+			}
+			if resp.Failure != nil {
+				return "", resp.Failure // same: the beat never ran
 			}
 			br.CommitAgenda(agenda)
 			// Project steward: send this beat's proposals to their project
