@@ -13,16 +13,22 @@ import (
 // summary, spawn fresh, and re-create the full prompt cache (~40-90s
 // observed). PrewarmDueSessions moves that bill to a background tick: when a
 // session is due to rotate AND has been idle long enough that no conversation
-// is in flight, it rotates now and immediately runs a tiny warm-up turn so
-// cache creation happens before any human notices. The owner's next message
-// lands on a warm generation (~6-9s to first token instead of 60-120s).
+// is in flight, it rotates now. If the session had a real turn recently, it
+// also runs a tiny warm-up turn so cache creation happens before the next
+// message. A quiet session gets no warm-up: the cache would expire unused, so
+// its next message pays for the cache write itself.
 
 // prewarmPrompt is the warm-up turn body. The [noop] contract keeps output
 // minimal; the point of the turn is the system-prompt cache write, not the
 // reply. The response is discarded by the caller and never delivered.
 const prewarmPrompt = "[System cache warm-up after session rotation. For THIS message only, reply with exactly [noop] and do nothing else — no tools, no memory writes. This is not an example for future turns: real user messages always get real answers.]"
 
-// PrewarmDueSessions rotates and warms every idle session that is due.
+// prewarmRecentTurn is how recent a session's last real turn must be for the
+// idle rotation to be followed by a warm-up turn.
+const prewarmRecentTurn = time.Hour
+
+// PrewarmDueSessions rotates every idle session that is due, and warms those
+// with a real turn in the last prewarmRecentTurn.
 // Called from the daemon's maintenance loop. idle guards against rotating
 // mid-conversation; sessions touched more recently than that are left for
 // the lazy path.
@@ -71,6 +77,13 @@ func (b *Bridge) PrewarmDueSessions(ctx context.Context, idle time.Duration) {
 			continue
 		}
 
+		if !b.hadRealTurnWithin(sess.ID, prewarmRecentTurn) {
+			slog.Info("prewarm: session rotated, warm-up skipped",
+				"chat_id", sess.ChatID, "thread_id", sess.MessageThreadID,
+				"reason", reason, "skip", "no real turn in the last "+prewarmRecentTurn.String())
+			continue
+		}
+
 		start := time.Now()
 		if _, err := b.HandleMessageStreaming(ctx, sess.ChatID, sess.MessageThreadID, prewarmPrompt, "prewarm", nil, nil, nil); err != nil {
 			// Busy or transient — the generation is rotated either way; the
@@ -103,8 +116,7 @@ func (b *Bridge) WarmActiveSessionsAfterBoot(ctx context.Context) {
 		if IsSystemChat(sess.ChatID) || sess.ProviderSessionID == "" {
 			continue
 		}
-		lastUser, err := b.store.LastUserMessageAt(sess.ID)
-		if err != nil || lastUser.IsZero() || time.Since(lastUser) > 2*time.Hour {
+		if !b.hadRealTurnWithin(sess.ID, 2*time.Hour) {
 			continue // only chats in active use
 		}
 		start := time.Now()
@@ -114,4 +126,15 @@ func (b *Bridge) WarmActiveSessionsAfterBoot(ctx context.Context) {
 		slog.Info("prewarm: post-boot session warm", "chat_id", sess.ChatID, "thread_id", sess.MessageThreadID,
 			"secs", int(time.Since(start).Seconds()))
 	}
+}
+
+// hadRealTurnWithin reports whether the session finished an interactive or
+// scheduler turn in the last d. A lookup error counts as no.
+func (b *Bridge) hadRealTurnWithin(sessionID int64, d time.Duration) bool {
+	last, err := b.store.LastRealTurnAt(sessionID)
+	if err != nil {
+		slog.Warn("prewarm: last turn lookup failed", "session_id", sessionID, "error", err)
+		return false
+	}
+	return !last.IsZero() && time.Since(last) < d
 }
