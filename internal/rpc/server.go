@@ -6,6 +6,7 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -788,7 +789,7 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 // Supports both legacy background tasks (numeric ID) and new delegated tasks (string ID).
 type TaskRequest struct {
 	ChatID      int64  `json:"chat_id"`
-	Action      string `json:"action"`      // create, complete, fail, list, status, legacy_complete
+	Action      string `json:"action"`      // create, complete, fail, list, status, post, board, claim, release
 	ID          int64  `json:"id"`          // legacy background task ID (numeric)
 	TaskID      string `json:"task_id"`     // delegated task ID (string hex)
 	To          string `json:"to"`          // "self", or an agent's bot username, name or alias (create)
@@ -796,7 +797,7 @@ type TaskRequest struct {
 	Context     string `json:"context"`     // context summary (create)
 	GoalID      string `json:"goal_id"`     // parent goal ID (create)
 	Result      string `json:"result"`      // result text (complete/fail)
-	Reason      string `json:"reason"`      // failure reason (fail)
+	Reason      string `json:"reason"`      // why (fail, release)
 	TTLMinutes  int    `json:"ttl_minutes"` // auto-fail deadline (create; default 60)
 }
 
@@ -962,9 +963,91 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 			"created_at":  t.CreatedAt.Format(time.RFC3339),
 		})
 
+	// --- Task board (docs/DESIGN-TASK-BOARD.md) ---
+	case "post", "board", "claim", "release":
+		if s.taskStore == nil {
+			writeError(w, http.StatusServiceUnavailable, "task store not available")
+			return
+		}
+		if s.botUsername == "" {
+			writeError(w, http.StatusServiceUnavailable, "the task board needs agent.bot_username in the config")
+			return
+		}
+		s.handleTaskBoard(w, req)
+
 	default:
-		writeError(w, http.StatusBadRequest, "action must be 'create', 'complete', 'fail', 'list', or 'status'")
+		writeError(w, http.StatusBadRequest, "action must be 'create', 'complete', 'fail', 'list', 'status', 'post', 'board', 'claim', or 'release'")
 	}
+}
+
+// handleTaskBoard serves the actions on tasks open to any agent. None of them
+// posts in a chat, and a posted task carries no chat id, so its result doesn't
+// either: the poster gets it as an event.
+func (s *Server) handleTaskBoard(w http.ResponseWriter, req TaskRequest) {
+	if (req.Action == "claim" || req.Action == "release") && req.TaskID == "" {
+		writeError(w, http.StatusBadRequest, "task_id is required")
+		return
+	}
+	var err error
+	switch req.Action {
+	case "post":
+		if strings.TrimSpace(req.Description) == "" {
+			writeError(w, http.StatusBadRequest, "description is required")
+			return
+		}
+		if req.To != "" {
+			writeError(w, http.StatusBadRequest, "a posted task is open to any agent; use 'create' to give it to one")
+			return
+		}
+		req.TaskID, err = s.taskStore.PostTask(transcript.Task{
+			GoalID:      req.GoalID,
+			FromAgent:   s.botUsername,
+			Description: req.Description,
+			Context:     req.Context,
+			TTLMinutes:  req.TTLMinutes,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to post task: "+err.Error())
+			return
+		}
+	case "claim":
+		err = s.taskStore.ClaimTask(req.TaskID, s.botUsername)
+	case "release":
+		err = s.taskStore.ReleaseTask(req.TaskID, s.botUsername, req.Reason)
+	case "board":
+		open, held, err := s.taskStore.Board()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read the board: "+err.Error())
+			return
+		}
+		rows := func(tasks []transcript.Task) []map[string]any {
+			out := []map[string]any{}
+			for _, t := range tasks {
+				out = append(out, map[string]any{
+					"id":          t.ID,
+					"from":        t.FromAgent,
+					"to":          t.ToAgent,
+					"description": t.Description,
+					"context":     t.Context,
+					"age_minutes": int(time.Since(t.UpdatedAt).Minutes()),
+				})
+			}
+			return out
+		}
+		writeJSON(w, map[string]any{"ok": true, "open": rows(open), "held": rows(held)})
+		return
+	}
+	if err != nil {
+		status := http.StatusBadRequest
+		var taken *transcript.TakenError
+		if errors.As(err, &taken) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	slog.Info("rpc: task board", "action", req.Action, "task_id", req.TaskID, "by", s.botUsername)
+	writeJSON(w, map[string]any{"ok": true, "task_id": req.TaskID})
 }
 
 func (s *Server) handleSkillsReload(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -91,19 +92,10 @@ func migrateTaskStore(db *sql.DB) error {
 
 // CreateTask creates a new task and publishes a task.created event.
 func (s *TaskStore) CreateTask(t Task) (string, error) {
-	if t.ID == "" {
-		t.ID = generateID()
+	if t.ToAgent == "" {
+		return "", errors.New("a task needs a recipient; use PostTask for one open to any agent")
 	}
-	now := time.Now()
-	if t.TTLMinutes <= 0 {
-		t.TTLMinutes = 60
-	}
-	_, err := s.db.Exec(`
-		INSERT INTO tasks (id, chat_id, goal_id, from_agent, to_agent, description, context, status, ttl_minutes, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.ChatID, t.GoalID, t.FromAgent, t.ToAgent, t.Description, t.Context,
-		TaskPending, t.TTLMinutes, now, now,
-	)
+	t, err := s.insertTask(t)
 	if err != nil {
 		return "", err
 	}
@@ -121,18 +113,40 @@ func (s *TaskStore) CreateTask(t Task) (string, error) {
 	return t.ID, nil
 }
 
-// CompleteTask marks a task completed with a result and publishes events.
+// insertTask stores a new pending task and returns it with its id filled in.
+func (s *TaskStore) insertTask(t Task) (Task, error) {
+	if t.ID == "" {
+		t.ID = generateID()
+	}
+	now := time.Now()
+	if t.TTLMinutes <= 0 {
+		t.TTLMinutes = 60
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO tasks (id, chat_id, goal_id, from_agent, to_agent, description, context, status, ttl_minutes, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.ChatID, t.GoalID, t.FromAgent, t.ToAgent, t.Description, t.Context,
+		TaskPending, t.TTLMinutes, now, now,
+	)
+	return t, err
+}
+
+// CompleteTask marks a task completed with a result and publishes events. An
+// open task has to be claimed first, so it is always clear who did the work.
 func (s *TaskStore) CompleteTask(taskID, result string) error {
 	now := time.Now()
 	res, err := s.db.Exec(`
 		UPDATE tasks SET status = ?, result = ?, updated_at = ?, completed_at = ?
-		WHERE id = ? AND status IN (?, ?)`,
+		WHERE id = ? AND status IN (?, ?) AND to_agent != ''`,
 		TaskCompleted, result, now, now, taskID, TaskPending, TaskWorking,
 	)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if t, _ := s.GetTask(taskID); t != nil && t.ToAgent == "" && t.CompletedAt == nil {
+			return fmt.Errorf("task %s is open, claim it first", taskID)
+		}
 		return fmt.Errorf("task %s not found or already terminal", taskID)
 	}
 
@@ -246,7 +260,7 @@ func (s *TaskStore) ExpireOverdueTasks() (int, error) {
 		SELECT id, chat_id, goal_id, from_agent, to_agent, description, context,
 		       status, result, telegram_msg_id, ttl_minutes, created_at, updated_at, completed_at
 		FROM tasks
-		WHERE status IN (?, ?)
+		WHERE status IN (?, ?) AND to_agent != ''
 		  AND datetime(created_at, '+' || ttl_minutes || ' minutes') < datetime('now')`,
 		TaskPending, TaskWorking)
 	if err != nil {
@@ -363,10 +377,7 @@ func FormatTaskActivity(tasks []Task, selfUsername string) string {
 	var b []byte
 	b = append(b, "\n[Recent task activity]\n"...)
 	for _, t := range tasks {
-		arrow := fmt.Sprintf("%s → %s", t.FromAgent, t.ToAgent)
-		if t.FromAgent == t.ToAgent {
-			arrow = t.FromAgent + " (self)"
-		}
+		arrow := t.route()
 		switch t.Status {
 		case TaskCompleted:
 			b = append(b, fmt.Sprintf("- ✅ %s (%s): %s → %s\n", t.ID, arrow, truncate(t.Description, 150), truncate(t.Result, 150))...)

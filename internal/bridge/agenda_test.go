@@ -10,6 +10,7 @@ import (
 
 	"github.com/rcliao/shell/internal/process"
 	"github.com/rcliao/shell/internal/store"
+	"github.com/rcliao/shell/internal/transcript"
 )
 
 func TestHeartbeatAgenda(t *testing.T) {
@@ -246,5 +247,32 @@ func TestAgendaIdleProjectNudge(t *testing.T) {
 	st3.CreateProject(store.Project{Slug: "garden", Title: "Garden", ChatID: chat, MessageThreadID: thread, DocPath: "projects/garden/doc.md"})
 	if got := projectItems((&Bridge{store: st3, workspaceDir: ws, agentName: "me"}).HeartbeatAgenda(context.Background())); len(got) != 0 {
 		t.Fatalf("non-owner nudged a shared doc: %v", got)
+	}
+}
+
+func TestAgendaOpenTasks(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "shell.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.CloseTaskStore()
+	b := &Bridge{store: st, taskStore: ts, agentBotUsername: "beta_bot"}
+	id, err := ts.PostTask(transcript.Task{FromAgent: "alpha_bot", Description: "check the backups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "1 open task(s) on the board") || !strings.Contains(r, "check the backups") {
+		t.Errorf("agenda %q does not show the open task", r)
+	}
+	if err := ts.ClaimTask(id, "alpha_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if a := b.HeartbeatAgenda(context.Background()); !a.Empty() {
+		t.Errorf("a task another agent claimed is on the agenda: %+v", a.Items)
 	}
 }

@@ -194,6 +194,11 @@ func (b *Bridge) HeartbeatAgenda(ctx context.Context) Agenda {
 		if pending, err := b.taskStore.PendingTasksFor(b.agentBotUsername); err == nil && len(pending) > 0 {
 			a.Items = append(a.Items, AgendaItem{"task", fmt.Sprintf("%d delegated task(s) pending for you", len(pending))})
 		}
+		if open, _, err := b.taskStore.Board(); err == nil && len(open) > 0 {
+			a.Items = append(a.Items, AgendaItem{"task", fmt.Sprintf(
+				"%d open task(s) on the board, for any agent (shell-task board; claim one before you start it). Oldest: %s",
+				len(open), clipRunes(open[0].Description, 120))})
+		}
 	}
 
 	// 6. External events.
