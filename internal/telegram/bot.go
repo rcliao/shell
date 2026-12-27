@@ -188,7 +188,7 @@ func (b *Bot) sendText(chatID, threadID int64, text string, buttons []bridge.Lin
 }
 
 // SendPhoto sends an image to a chat/topic as a Telegram photo message.
-func (b *Bot) SendPhoto(chatID, threadID int64, imageData []byte, caption string) {
+func (b *Bot) SendPhoto(chatID, threadID int64, imageData []byte, caption string) error {
 	ctx := context.Background()
 	_, err := b.bot.SendPhoto(ctx, &bot.SendPhotoParams{
 		ChatID:          chatID,
@@ -202,6 +202,7 @@ func (b *Bot) SendPhoto(chatID, threadID int64, imageData []byte, caption string
 	if err != nil {
 		slog.Error("failed to send photo", "error", err, "chat_id", chatID, "thread_id", threadID)
 	}
+	return err
 }
 
 // SendVideo sends a video to a chat/topic as a Telegram video message.

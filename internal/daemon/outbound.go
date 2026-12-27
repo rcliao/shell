@@ -25,7 +25,7 @@ import (
 // is the same amount of code and leaves a seam a TUI or a test harness can fill.
 type outbound interface {
 	SendText(chatID, threadID int64, text string)
-	SendPhoto(chatID, threadID int64, data []byte, caption string)
+	SendPhoto(chatID, threadID int64, data []byte, caption string) error
 	SendVideo(chatID, threadID int64, data []byte, caption string)
 	SendDocument(chatID, threadID int64, path, caption string) error
 	// SendMessageID sends a text message and returns its id for later
@@ -71,9 +71,10 @@ func (headlessOutbound) SendText(chatID, threadID int64, text string) {
 		"chat_id", chatID, "thread_id", threadID, "chars", len(text))
 }
 
-func (headlessOutbound) SendPhoto(chatID, threadID int64, data []byte, caption string) {
+func (headlessOutbound) SendPhoto(chatID, threadID int64, data []byte, caption string) error {
 	slog.Info("headless: outbound photo dropped (no transport attached)",
 		"chat_id", chatID, "thread_id", threadID, "bytes", len(data))
+	return errNoTransport
 }
 
 func (headlessOutbound) SendVideo(chatID, threadID int64, data []byte, caption string) {
@@ -238,8 +239,8 @@ func (r routedOutbound) pickMsg(messageID int) outbound {
 func (r routedOutbound) SendText(chatID, threadID int64, text string) {
 	r.pick(chatID, threadID).SendText(chatID, threadID, text)
 }
-func (r routedOutbound) SendPhoto(chatID, threadID int64, data []byte, caption string) {
-	r.pick(chatID, threadID).SendPhoto(chatID, threadID, data, caption)
+func (r routedOutbound) SendPhoto(chatID, threadID int64, data []byte, caption string) error {
+	return r.pick(chatID, threadID).SendPhoto(chatID, threadID, data, caption)
 }
 func (r routedOutbound) SendVideo(chatID, threadID int64, data []byte, caption string) {
 	r.pick(chatID, threadID).SendVideo(chatID, threadID, data, caption)

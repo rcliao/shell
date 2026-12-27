@@ -907,11 +907,11 @@ func New(cfg config.Config) (*Daemon, error) {
 		ResumeTurn: newPMExitResume(bot, br),
 		Store:      st,
 		Memory:     mem,
-		Notify: func(chatID, threadID int64, msg string) {
-			bot.SendText(chatID, threadID, msg)
+		Notify: func(chatID, threadID int64, msg string) error {
+			return sendChecked(bot, st, chatID, threadID, msg)
 		},
-		SendPhoto: func(chatID, threadID int64, data []byte, caption string) {
-			bot.SendPhoto(chatID, threadID, data, caption)
+		SendPhoto: func(chatID, threadID int64, data []byte, caption string) error {
+			return bot.SendPhoto(chatID, threadID, data, caption)
 		},
 		ContextManifest: func(ctx context.Context, chatID int64) (any, string) {
 			parts, full := br.ContextManifest(ctx, chatID)
@@ -926,15 +926,8 @@ func New(cfg config.Config) (*Daemon, error) {
 			}
 			return proc.KillChat(chatID)
 		},
-		RelayToBridge: func(ctx context.Context, chatID, threadID int64, message string) {
-			// Log the relay message to the target chat's session so Claude
-			// has context when the recipient replies. Don't run a full Claude
-			// turn — that would block the session and cause "busy" rejections.
-			sess, err := st.GetSession(chatID, threadID)
-			if err == nil && sess != nil {
-				st.LogMessage(sess.ID, "assistant", "[Relay message]\n"+message)
-			}
-			bot.SendText(chatID, threadID, message)
+		RelayToBridge: func(ctx context.Context, chatID, threadID int64, message string) error {
+			return relayToChat(bot, st, chatID, threadID, message)
 		},
 		CronParse: func(expr string) (interface{ Next(time.Time) time.Time }, error) {
 			return scheduler.ParseCron(expr)

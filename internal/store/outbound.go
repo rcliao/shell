@@ -64,6 +64,18 @@ func (s *Store) SeenOutboundSince(chatID, threadID int64, textHash string, since
 	return n > 0, nil
 }
 
+// ForgetOutboundSend removes the newest non-suppressed ledger row for a send
+// that then failed, so trying it again is not treated as a duplicate.
+func (s *Store) ForgetOutboundSend(chatID, threadID int64, textHash string) error {
+	_, err := s.db.Exec(`
+		DELETE FROM outbound_sends WHERE id = (
+			SELECT id FROM outbound_sends
+			WHERE chat_id = ? AND thread_id = ? AND text_hash = ? AND suppressed = 0
+			ORDER BY id DESC LIMIT 1)`,
+		chatID, threadID, textHash)
+	return err
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1

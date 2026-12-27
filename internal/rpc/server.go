@@ -29,14 +29,14 @@ import (
 
 // NotifyFunc sends a text message to a Telegram chat/topic. threadID is the
 // Telegram forum topic ID (0 = main chat / no topic).
-type NotifyFunc func(chatID, threadID int64, msg string)
+type NotifyFunc func(chatID, threadID int64, msg string) error
 
 // SendPhotoFunc sends a photo to a Telegram chat/topic.
-type SendPhotoFunc func(chatID, threadID int64, data []byte, caption string)
+type SendPhotoFunc func(chatID, threadID int64, data []byte, caption string) error
 
 // RelayToBridgeFunc routes a relay message through the bridge so Claude
 // processes it and has it in its session history for the target chat/topic.
-type RelayToBridgeFunc func(ctx context.Context, chatID, threadID int64, message string)
+type RelayToBridgeFunc func(ctx context.Context, chatID, threadID int64, message string) error
 
 // CronParser parses a cron expression and returns something with a Next method.
 type CronParser func(expr string) (interface{ Next(time.Time) time.Time }, error)
@@ -438,7 +438,10 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Info("rpc: relaying photo", "to_chat_id", req.ChatID, "thread_id", req.MessageThreadID, "path", req.ImagePath, "caption_len", len(req.Message))
-		s.sendPhoto(req.ChatID, req.MessageThreadID, data, req.Message)
+		if err := s.sendPhoto(req.ChatID, req.MessageThreadID, data, req.Message); err != nil {
+			relayFailed(w, req, err)
+			return
+		}
 		// Log to target chat's store so Claude has context (don't send text to Telegram).
 		if s.store != nil {
 			if sess, err := s.store.GetSession(req.ChatID, req.MessageThreadID); err == nil && sess != nil {
@@ -453,12 +456,24 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 
 	// Route through bridge so Claude's session for the target chat has context.
 	// This sends to Telegram AND adds to Claude's conversation history.
+	var err error
 	if s.relayToBridge != nil {
-		s.relayToBridge(r.Context(), req.ChatID, req.MessageThreadID, req.Message)
+		err = s.relayToBridge(r.Context(), req.ChatID, req.MessageThreadID, req.Message)
 	} else {
-		s.notify(req.ChatID, req.MessageThreadID, req.Message)
+		err = s.notify(req.ChatID, req.MessageThreadID, req.Message)
+	}
+	if err != nil {
+		relayFailed(w, req, err)
+		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "type": "text"})
+}
+
+// relayFailed tells the caller the chat platform did not take the message, so
+// an agent never reports a lost relay as delivered.
+func relayFailed(w http.ResponseWriter, req RelayRequest, err error) {
+	slog.Warn("rpc: relay failed", "to_chat_id", req.ChatID, "thread_id", req.MessageThreadID, "error", err)
+	writeError(w, http.StatusBadGateway, "relay failed (nothing or only part of it was delivered): "+err.Error())
 }
 
 // ScheduleRequest is the JSON body for POST /schedule.
