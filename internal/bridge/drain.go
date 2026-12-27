@@ -2,12 +2,23 @@ package bridge
 
 import (
 	"log/slog"
+	"sync"
 	"time"
 )
 
 // ActiveTurns reports how many HandleMessageStreaming calls are in flight.
 func (b *Bridge) ActiveTurns() int {
 	return int(b.turnCount.Load())
+}
+
+// HoldRestart keeps a graceful restart waiting until release is called. Whoever
+// runs a turn and then sends its reply holds this across BOTH: the bridge only
+// sees the turn, so without a hold the restart can land between the two and the
+// reply is lost. release may be called more than once.
+func (b *Bridge) HoldRestart() (release func()) {
+	b.deliveries.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { b.deliveries.Add(-1) }) }
 }
 
 // WaitIdle blocks until all in-flight work finishes or the timeout elapses.
@@ -23,8 +34,10 @@ func (b *Bridge) ActiveTurns() int {
 // already-computed turn was replayed 39 seconds later in front of the family.
 //
 // So the barrier is two-phase: wait for turns to finish computing, then wait for
-// the pending-turn ledger to have nothing recent left undone. The second phase
-// is what covers delivery and completion.
+// their replies to be delivered. The second phase asks two sources. The holds
+// (HoldRestart) cover everything this process is still sending, however long
+// the turn took. The ledger covers messages that no code here is holding, such
+// as one handed back to the queue for replay.
 func (b *Bridge) WaitIdle(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 
@@ -44,17 +57,23 @@ func (b *Bridge) WaitIdle(timeout time.Duration) bool {
 	return b.waitDeliveries(deadline)
 }
 
-// deliveryPollInterval paces the second drain phase. Delivery is a Telegram
+// deliveryPollInterval paces the second drain phase. Delivery is a network
 // round trip, so sub-second polling would just spin.
 const deliveryPollInterval = 100 * time.Millisecond
 
-// deliveryGraceWindow bounds which undone rows block a restart. A row older
-// than this is a genuine failure from an earlier session — 6 undone rows from
-// two weeks ago exist on the live agents today — and waiting on those would
+// deliveryGraceWindow bounds which undone ledger rows block a restart. A row
+// older than this is a genuine failure from an earlier session — 6 undone rows
+// from two weeks ago exist on the live agents today — and waiting on those would
 // turn every deploy into a timeout.
+//
+// The age is counted from when the message ARRIVED, so the ledger alone cannot
+// protect a turn that runs longer than this: on 2026-12-26 a reply that took
+// eight minutes to write had already aged out, drain passed in 7 ms, and the
+// reply was dropped. That is what the holds are for.
 const deliveryGraceWindow = 5 * time.Minute
 
-// waitDeliveries blocks until no recently-received turn is still undelivered.
+// waitDeliveries blocks until nothing is being delivered and no recently
+// received turn is still undelivered.
 func (b *Bridge) waitDeliveries(deadline time.Time) bool {
 	// No nil-store short circuit here: whether this barrier can be answered is
 	// a question for the LEDGER, not for the store behind it. Gating on the
@@ -62,20 +81,26 @@ func (b *Bridge) waitDeliveries(deadline time.Time) bool {
 	// wait entirely — the same shape of mistake as reading past the ledger.
 	// UndeliveredTurns reports 0 when nothing can answer, which lands here as
 	// "nothing outstanding" and proceeds.
+	ledgerOK := true
 	for {
-		pending, err := b.UndeliveredTurns(deliveryGraceWindow)
-		if err != nil {
-			// Never let a ledger read failure block a restart; the pending-turn
-			// replay path still covers anything genuinely in flight.
-			slog.Warn("drain: undelivered check failed, proceeding", "error", err)
-			return true
+		held := int(b.deliveries.Load())
+		pending := 0
+		if ledgerOK {
+			var err error
+			if pending, err = b.UndeliveredTurns(deliveryGraceWindow); err != nil {
+				// Never let a ledger read failure block a restart; the
+				// pending-turn replay path still covers anything genuinely in
+				// flight. The holds need no ledger and still count.
+				slog.Warn("drain: undelivered check failed, waiting on holds only", "error", err)
+				ledgerOK, pending = false, 0
+			}
 		}
-		if pending == 0 {
+		if held == 0 && pending == 0 {
 			return true
 		}
 		if time.Now().After(deadline) {
 			slog.Warn("drain timeout — proceeding with undelivered replies",
-				"undelivered", pending)
+				"undelivered", pending, "sending", held)
 			return false
 		}
 		time.Sleep(deliveryPollInterval)

@@ -257,6 +257,16 @@ login failure also sends the owner chat one message, from the daemon without a
 model turn; the mark is in the `kv` table (`login_outage_notified`), so it
 survives a restart, and a successful turn clears it. Each agent sends its own.
 
+A graceful restart (SIGHUP) drains first, up to 15 minutes
+(`internal/bridge/drain.go`). It waits for running turns, then for their replies
+to be posted. Code that runs a turn and sends the reply itself holds the restart
+across both with `Bridge.HoldRestart`: the chat handlers, the scheduler's jobs
+(through `Scheduler.SetRestartHold`, until the run's ledger row is closed),
+follow-ups, and app, process and browser notices. The message ledger is a second
+check, for messages nothing is holding; it only looks back 5 minutes from when a
+message arrived. Before the holds (2026-12-26) a reply that took longer than that
+to write could be dropped by a restart.
+
 Environment variables set on Claude subprocess:
 - `SHELL_CHAT_ID` — current Telegram chat ID
 - `SHELL_BRIDGE_SOCK` — path to RPC Unix socket

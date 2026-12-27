@@ -93,6 +93,7 @@ func newAppEventDeliver(bot outbound, br *bridge.Bridge) apps.DeliverFunc {
 		if chatID == 0 {
 			return errors.New("event has no chat")
 		}
+		defer br.HoldRestart()()
 		pmExitTurn(bot, chatID, threadID, prompt, func() (bridge.AgentResponse, error) {
 			return syntheticTurn(context.Background(), br, chatID, threadID, prompt, appEventSender)
 		})

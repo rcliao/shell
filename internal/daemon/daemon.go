@@ -1034,6 +1034,7 @@ func New(cfg config.Config) (*Daemon, error) {
 			return resp.Failure
 		}
 		sched = scheduler.New(adapter, onNotify, onPrompt, cfg.Scheduler.Timezone)
+		sched.SetRestartHold(br.HoldRestart)
 		sched.SetQuietHours(cfg.Scheduler.QuietHourStart, cfg.Scheduler.QuietHourEnd)
 		sched.SetHeartbeatPrompt(func(ctx context.Context, chatID int64, msg string) (string, error) {
 			// The agenda (docs/DESIGN-HEARTBEAT-AGENDA-EVENTS.md): what needs
@@ -1269,6 +1270,7 @@ func New(cfg config.Config) (*Daemon, error) {
 	// messages sat queued forever.
 	if !cfg.Scheduler.Enabled && !cfg.Scheduler.DurableQueueDisabled {
 		sched = scheduler.New(scheduler.NewStoreAdapter(st), nil, nil, cfg.Scheduler.Timezone)
+		sched.SetRestartHold(br.HoldRestart)
 		owner := fmt.Sprintf("boot-%d-%d", os.Getpid(), time.Now().UnixNano())
 		sched.SetQueue(scheduler.NewStoreAdapter(st), owner)
 		wireMessageTurns(sched, br, st)

@@ -44,6 +44,7 @@ func newBrowserHandoffs(bc config.BrowserConfig, agentName, sessionsDir string, 
 			return bot.SendTextButtons(chatID, threadID, text, []bridge.LinkButton{{Label: label, URL: link}})
 		},
 		Resume: func(chatID, threadID int64, prompt string) {
+			defer br.HoldRestart()()
 			resp, err := syntheticTurn(context.Background(), br, chatID, threadID, prompt, browserHandoffSender)
 			if err != nil {
 				slog.Error("browser handoff: resume turn failed", "chat_id", chatID, "error", err)

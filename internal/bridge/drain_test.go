@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -82,5 +83,45 @@ func TestWaitIdleProceedsWithoutStore(t *testing.T) {
 	b := &Bridge{}
 	if !b.WaitIdle(time.Second) {
 		t.Fatal("a bridge with no store must drain immediately")
+	}
+}
+
+// The 2026-12-26 case: the message arrived more than deliveryGraceWindow ago,
+// so the ledger reports nothing outstanding while its reply is still being sent.
+func TestWaitIdleBlocksOnHeldReplyTheLedgerNoLongerSees(t *testing.T) {
+	b := &Bridge{}
+	b.SetTurnLedger(&fakeLedger{undelivered: 0})
+	release := b.HoldRestart()
+
+	if b.WaitIdle(250 * time.Millisecond) {
+		t.Fatal("drained while a reply was still being sent")
+	}
+
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		release()
+		release() // a second call must not free someone else's hold
+	}()
+	if !b.WaitIdle(5 * time.Second) {
+		t.Fatal("did not drain after the reply was sent")
+	}
+	other := b.HoldRestart()
+	defer other()
+	if b.WaitIdle(150 * time.Millisecond) {
+		t.Fatal("a double release cancelled another hold")
+	}
+}
+
+// A broken ledger must not wedge a restart, and must not cancel the holds.
+func TestLedgerFailureStillWaitsForHolds(t *testing.T) {
+	b := &Bridge{}
+	b.SetTurnLedger(&fakeLedger{err: errors.New("db is gone")})
+	release := b.HoldRestart()
+	if b.WaitIdle(250 * time.Millisecond) {
+		t.Fatal("drained past a held reply because the ledger could not be read")
+	}
+	release()
+	if !b.WaitIdle(time.Second) {
+		t.Fatal("a broken ledger wedged the restart")
 	}
 }

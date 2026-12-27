@@ -20,6 +20,7 @@ import (
 // then pushes the result to the chat/thread over the transport. Photos are
 // subject to the media gate like any other unprompted send.
 func (b *Bridge) HandleUnsolicitedTurn(key process.SessionKey, result process.SendResult) {
+	defer b.HoldRestart()()
 	chatID, threadID := key.ChatID, key.ThreadID
 	if b.store == nil {
 		slog.Warn("follow-up dropped: no store", "chat_id", chatID, "thread_id", threadID)

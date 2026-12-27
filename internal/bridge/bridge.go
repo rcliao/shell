@@ -61,6 +61,9 @@ type Bridge struct {
 	activeTurns activeTurnKeys
 	threadSync  func(chatID, threadID int64) string
 	turnCount   atomic.Int32
+	// deliveries counts work that still owes someone a reply or a ledger row
+	// after its turn returned. See HoldRestart.
+	deliveries atomic.Int32
 
 	proc      process.Agent
 	pool      AgentPool // optional: multi-agent routing
