@@ -321,10 +321,17 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 		return stamp(result), err
 	}
 
-	// Fall back to spawn-per-message.
-	slog.Debug("falling back to spawn-per-message", "chat_id", req.ChatID, "thread_id", req.MessageThreadID, "reason", err)
+	// Fall back to spawn-per-message. The turn keeps the budget it had on the
+	// persistent path: claude.timeout is far shorter, and killing a heavy turn
+	// there throws all its work away.
+	slog.Warn("falling back to spawn-per-message", "chat_id", req.ChatID, "thread_id", req.MessageThreadID, "reason", err)
+	if req.Timeout <= 0 {
+		req.Timeout = max(m.timeout, maxTurnBusy)
+	}
 	result, err = m.runClaudeBidirectional(ctx, req, wrapped)
-	if err != nil && req.SessionID != "" {
+	// A turn that used up its whole budget is not a failed resume: running it
+	// again would repeat its side effects for another full budget.
+	if err != nil && req.SessionID != "" && !errors.Is(err, errSpawnTimeout) {
 		slog.Warn("resume failed, retrying as fresh session", "chat_id", req.ChatID, "thread_id", req.MessageThreadID, "error", err)
 		freshReq := req
 		freshReq.SessionID = ""
@@ -332,6 +339,9 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 	}
 	return stamp(result), err
 }
+
+// errSpawnTimeout marks a spawn-per-message turn killed at its deadline.
+var errSpawnTimeout = errors.New("claude process timed out")
 
 // looksLikeFailedResume reports whether a result is the "produced nothing"
 // shape that means a broken resume and is worth running again in a fresh
@@ -436,7 +446,7 @@ func (m *Manager) runClaudeBidirectional(ctx context.Context, req AgentRequest, 
 
 	if err := cmd.Wait(); err != nil {
 		if procCtx.Err() == context.DeadlineExceeded {
-			return SendResult{}, fmt.Errorf("claude process timed out after %s", m.timeout)
+			return SendResult{}, fmt.Errorf("%w after %s", errSpawnTimeout, timeout)
 		}
 		if finalResult.Text != "" {
 			return finalResult, nil

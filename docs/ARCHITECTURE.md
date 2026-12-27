@@ -237,6 +237,12 @@ callback already chose to kill it. Before this (2026-11-06) the timer was reset
 only when a message arrived, so a turn still working at spawn+10m was killed
 and the person got no reply.
 
+When the persistent send fails, the turn falls back to spawn-per-message (logged
+at Warn with the reason) and keeps the persistent path's budget: the request's
+own timeout if it set one, else the longer of `maxTurnBusy` and
+`claude.timeout`. A fallback that uses its whole budget fails; it is not retried
+as a fresh session.
+
 A user message preempts a running system turn (heartbeat, scheduled prompt) in
 the same chat/thread by cancelling it with cause `bridge.ErrPreempted`. When
 the preempted turn was killed or never started, the bridge returns an error
