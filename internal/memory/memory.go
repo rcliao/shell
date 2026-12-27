@@ -737,7 +737,7 @@ func (m *Memory) LogExchange(ctx context.Context, chatID int64, userMsg, respons
 
 	err := m.putWithRetry(ctx, agentmemory.PutParams{
 		NS:          ns,
-		Key:         fmt.Sprintf("exchange-%d", time.Now().UnixMilli()),
+		Key:         newKey("exchange"),
 		Content:     content,
 		Kind:        "episodic",
 		Tags:        tags,
@@ -847,7 +847,7 @@ func (m *Memory) RememberMedia(ctx context.Context, chatID int64, note string, p
 	}
 	if _, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:          ns,
-		Key:         fmt.Sprintf("media-note-%d", time.Now().UnixMilli()),
+		Key:         newKey("media-note"),
 		Content:     "[photo] " + note,
 		Kind:        "episodic",
 		Tags:        tags,
@@ -1128,7 +1128,7 @@ func (m *Memory) ParseMemoryDirectives(ctx context.Context, chatID int64, respon
 
 		_, err := m.store.Put(ctx, agentmemory.PutParams{
 			NS:         ns,
-			Key:        fmt.Sprintf("learning-%d", time.Now().UnixMilli()),
+			Key:        newKey("learning"),
 			Content:    content,
 			Kind:       kind,
 			Tags:       tags,
@@ -1197,7 +1197,7 @@ func (m *Memory) StoreDirectiveTagged(ctx context.Context, chatID int64, content
 
 	_, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:         ns,
-		Key:        fmt.Sprintf("learning-%d", time.Now().UnixMilli()),
+		Key:        newKey("learning"),
 		Content:    content,
 		Kind:       kind,
 		Tags:       tags,
@@ -1271,7 +1271,7 @@ func (m *Memory) StoreHeartbeatLearning(ctx context.Context, chatID int64, conte
 
 	_, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:         ns,
-		Key:        fmt.Sprintf("hb-%d", time.Now().UnixMilli()),
+		Key:        newKey("hb"),
 		Content:    content,
 		Kind:       "episodic",
 		Tags:       tags,
@@ -1404,7 +1404,7 @@ func (m *Memory) StoreBehavioralLearning(ctx context.Context, chatID int64, cont
 
 	_, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:         ns,
-		Key:        fmt.Sprintf("behavioral-%d", time.Now().UnixMilli()),
+		Key:        newKey("behavioral"),
 		Content:    content,
 		Kind:       "procedural",
 		Tags:       tags,
@@ -1507,7 +1507,7 @@ func (m *Memory) ReviewerContext(ctx context.Context, namespace, query string, b
 func (m *Memory) StoreReviewerLearning(ctx context.Context, namespace, content string) error {
 	_, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:         namespace,
-		Key:        fmt.Sprintf("reviewer-%d", time.Now().UnixMilli()),
+		Key:        newKey("reviewer"),
 		Content:    content,
 		Kind:       "procedural",
 		Priority:   "high",
@@ -2017,7 +2017,7 @@ func (m *Memory) SummarizeExchanges(ctx context.Context, chatID int64) (int, err
 
 	// Consolidate: create summary node with contains edges to source exchanges.
 	// Children are suppressed in context assembly but preserved for drill-down.
-	summaryKey := fmt.Sprintf("exchange-summary-%d", time.Now().UnixMilli())
+	summaryKey := newKey("exchange-summary")
 	var sourceKeys []string
 	for _, ex := range toSummarize {
 		sourceKeys = append(sourceKeys, ex.Key)
@@ -2295,7 +2295,7 @@ func (m *Memory) LogHygieneOutcome(ctx context.Context, agentNS string, reflectR
 
 	_, err := m.store.Put(ctx, agentmemory.PutParams{
 		NS:         agentNS,
-		Key:        fmt.Sprintf("hygiene-%d", time.Now().UnixMilli()),
+		Key:        newKey("hygiene"),
 		Content:    content,
 		Kind:       "episodic",
 		Tags:       []string{"hygiene"},
