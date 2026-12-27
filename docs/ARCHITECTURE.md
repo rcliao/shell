@@ -121,7 +121,7 @@ HTTP server on `~/.shell/bridge.sock` for skill scripts and MCP server:
 |----------|---------|
 | `POST /pm` | Process manager operations |
 | `POST /tunnel` | Tunnel operations |
-| `POST /relay` | Relay messages (routes through bridge for context) |
+| `POST /relay` | Relay messages (routes through bridge for context). A send the chat platform rejects answers 502 with `error`; it is not logged to the session or kept in the outbound dedup ledger, so it can be retried |
 | `POST /schedule` | Create schedules |
 | `POST /memory` | Store memories |
 | `POST /task` | Complete tasks |

@@ -518,10 +518,12 @@ func humanBytes(n int) string {
 	return strconv.Itoa((n+1023)/1024) + " KB"
 }
 
-func (b *Bot) SendPhoto(chatID, threadID int64, data []byte, caption string) {
-	if err := b.sendFile(chatID, threadID, "image"+imageExt(data), data, caption); err != nil {
+func (b *Bot) SendPhoto(chatID, threadID int64, data []byte, caption string) error {
+	err := b.sendFile(chatID, threadID, "image"+imageExt(data), data, caption)
+	if err != nil {
 		slog.Error("discord: photo send failed", "error", err, "chat_id", chatID)
 	}
+	return err
 }
 
 func (b *Bot) SendVideo(chatID, threadID int64, data []byte, caption string) {
