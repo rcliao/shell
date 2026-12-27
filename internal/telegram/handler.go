@@ -2040,6 +2040,9 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	// Build sender display name for Claude to identify who is speaking.
 	senderName := h.senderLabel(msg.From)
 
+	// A restart waits until the reply is posted, not just written.
+	defer h.bridge.HoldRestart()()
+
 	// Replay ledger (V2-H30): record the message before processing so a
 	// deploy restart can't silently eat it, and skip Telegram redeliveries
 	// of messages we already answered. Media turns are excluded (their temp
@@ -2649,6 +2652,7 @@ func (h *Handler) processAlbum(ctx context.Context, b *bot.Bot, groupID string) 
 
 	threadID := msgThreadID(first)
 
+	defer h.bridge.HoldRestart()()
 	// Serialize messages per (chat, thread) so album replies queue per-topic.
 	chatMu := h.getChatLock(first.Chat.ID, threadID)
 	if !chatMu.TryLock() {

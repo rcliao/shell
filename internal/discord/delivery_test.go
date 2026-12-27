@@ -146,3 +146,41 @@ func TestRESTClientDetectsDeadConnections(t *testing.T) {
 		t.Fatal("REST transport has no HTTP/2 health pings; a dead connection would block every send until restart")
 	}
 }
+
+// A restart must wait for the reply to be posted, not only for the turn to end.
+// The ledger here reports nothing undelivered, as it does for any message that
+// arrived more than a few minutes ago.
+func TestRestartWaitsForTheReplyToBePosted(t *testing.T) {
+	const reply = "Dinner is at seven."
+	h, led := deliveryHarness(t, reply)
+	posting, post := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.api.editErr = func(content string) error {
+		if strings.Contains(content, reply) && h.br.ActiveTurns() == 0 {
+			once.Do(func() { close(posting) })
+			<-post
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.bot.handler.HandleMessage(context.Background(), msg("600000000000000109", dmChan, linkedUser, "when is dinner?"))
+	}()
+	select {
+	case <-posting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reply was never posted")
+	}
+	if h.br.WaitIdle(250 * time.Millisecond) {
+		t.Error("drained between the turn and its reply")
+	}
+	close(post)
+	<-done
+	if !h.br.WaitIdle(5 * time.Second) {
+		t.Error("did not drain after the reply was posted")
+	}
+	if led.completed != 1 {
+		t.Errorf("completed = %d, want 1", led.completed)
+	}
+}

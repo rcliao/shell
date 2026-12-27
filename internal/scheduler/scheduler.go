@@ -155,6 +155,8 @@ type Scheduler struct {
 	// handlers maps task kind to handler. Written during wiring, read by the
 	// workers, so it must be fully populated before Run starts.
 	handlers map[string]Handler
+	// restartHold keeps a graceful restart waiting; nil means nothing does.
+	restartHold func() (release func())
 }
 
 // New creates a new Scheduler.
@@ -198,6 +200,20 @@ func (s *Scheduler) SetRetryPolicy(p RetryPolicy) {
 // a fixed source so jittered next-run times are reproducible.
 func (s *Scheduler) SetJitterSource(fn JitterFracFunc) {
 	s.jitterFrac = fn
+}
+
+// SetRestartHold wires what keeps a graceful restart waiting while a job runs.
+// A job is the turn, the send to the chat and the run's ledger row; the bridge
+// alone only sees the turn.
+func (s *Scheduler) SetRestartHold(hold func() (release func())) {
+	s.restartHold = hold
+}
+
+func (s *Scheduler) holdRestart() (release func()) {
+	if s.restartHold == nil {
+		return func() {}
+	}
+	return s.restartHold()
 }
 
 // SetQuietHours configures the quiet hours window for heartbeats.
@@ -304,6 +320,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 // runJob executes one fire with its retry policy, recording every attempt as
 // its own ledger row. Runs on a chat's worker goroutine.
 func (s *Scheduler) runJob(ctx context.Context, sc ScheduleEntry) {
+	defer s.holdRestart()()
 	for attempt := 1; attempt <= s.retry.MaxAttempts; attempt++ {
 		firedAt := time.Now().UTC()
 		runID, err := s.store.StartJobRun(JobRun{
@@ -361,7 +378,9 @@ func (s *Scheduler) pollTasks() {
 	payloads := s.onTaskPoll()
 	for _, p := range payloads {
 		payload := p // capture for goroutine
+		release := s.holdRestart()
 		go func() {
+			defer release()
 			slog.Info("scheduler: processing task event", "payload_len", len(payload))
 			s.onTaskProcess(payload)
 		}()

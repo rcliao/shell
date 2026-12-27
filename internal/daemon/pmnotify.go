@@ -55,6 +55,7 @@ func pmExitFallback(prompt string) string {
 // newPMExitResume is rpc.Config.ResumeTurn.
 func newPMExitResume(bot outbound, br *bridge.Bridge) func(chatID, threadID int64, prompt string) {
 	return func(chatID, threadID int64, prompt string) {
+		defer br.HoldRestart()()
 		pmExitTurn(bot, chatID, threadID, prompt, func() (bridge.AgentResponse, error) {
 			// syntheticTurn itself retries a busy session for 3.5 minutes.
 			return syntheticTurn(context.Background(), br, chatID, threadID, prompt, pmExitSender)

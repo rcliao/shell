@@ -212,6 +212,8 @@ func (h *Handler) HandleMessage(ctx context.Context, m *discordgo.Message) {
 func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, msgID int, sender, text string,
 	images []bridge.ImageInfo, pdfs []bridge.PDFInfo, isGroup bool) {
 	chat, thread := w.conv.ChatID, w.conv.ThreadID
+	// A restart waits until the reply is posted, not just written.
+	defer h.bridge.HoldRestart()()
 
 	// Replay ledger: recorded before the turn so a restart can't eat it, and
 	// a redelivered message that was already answered is skipped. Media

@@ -332,6 +332,9 @@ const queueWorkers = 4
 // work. Dispatch is by kind through the registry; this function knows nothing
 // about what any particular kind means.
 func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
+	// Taken before the lease, so a restart never sees a leased task unheld.
+	defer s.holdRestart()()
+
 	task, err := s.queue.LeaseNext(s.queueOwner, s.jobTimeout+fireLeaseGrace)
 	if err != nil {
 		slog.Warn("worker: lease failed", "error", err)

@@ -393,3 +393,46 @@ func TestPartitionKeyFollowsSessionIdentity(t *testing.T) {
 		t.Fatalf("two chats share partition %q", a)
 	}
 }
+
+// A restart must not land between a scheduled turn and its send, so the hold
+// covers the whole job, including closing its task.
+func TestQueuedJobHoldsRestartUntilItIsClosed(t *testing.T) {
+	q, _ := queueAdapter(t)
+	held := 0
+	heldDuringSend := 0
+	s := New(q, nil, func(context.Context, int64, string) error {
+		heldDuringSend = held
+		return nil
+	}, "UTC")
+	s.SetQueue(q, "boot-1")
+	s.SetRestartHold(func() func() {
+		held++
+		return func() {
+			held--
+			if held > 0 {
+				return // runJob's own hold; the worker's is still open
+			}
+			open, err := q.CountActiveFires(9)
+			if err != nil {
+				t.Error(err)
+			}
+			if open != 0 {
+				t.Error("released while the job's task was still open")
+			}
+		}
+	})
+	e := fireEntry(9, 42)
+	e.Type, e.Schedule = "once", ""
+	if _, err := q.EnqueueFire(e, e.NextRunAt, e.NextRunAt.Add(time.Hour), fireMaxAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if !s.leaseAndRunOne(context.Background()) {
+		t.Fatal("no job ran")
+	}
+	if heldDuringSend == 0 {
+		t.Error("nothing held the restart while the job was sending")
+	}
+	if held != 0 {
+		t.Errorf("holds left open = %d", held)
+	}
+}
