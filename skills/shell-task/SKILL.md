@@ -45,7 +45,7 @@ Create, delegate, and complete tasks. Use for:
 
 ## Options
 
-- `--to <agent|self>` — target agent (bot username or "self" for yourself)
+- `--to <agent|self>` — target agent: bot username, name or alias in any case, or "self" for yourself. An unknown name is an error that lists the valid ones, and no task is created
 - `--description "..."` — what needs to be done (required for create)
 - `--context "..."` — brief context to help the target agent understand (optional)
 - `--goal <id>` — link to a parent goal/task for traceability (optional)
