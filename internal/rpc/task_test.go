@@ -1,0 +1,155 @@
+package rpc
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rcliao/shell/internal/config"
+	"github.com/rcliao/shell/internal/transcript"
+)
+
+// newTaskServer returns a server for alpha_bot, with beta_bot as its peer.
+func newTaskServer(t *testing.T) (*Server, *transcript.TaskStore) {
+	t.Helper()
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ts.CloseTaskStore() })
+	return New(Config{
+		SocketPath:  filepath.Join(t.TempDir(), "b.sock"),
+		TaskStore:   ts,
+		BotUsername: "alpha_bot",
+		Agents: []config.PeerAgent{
+			{Name: "alpha", BotUsername: "alpha_bot"},
+			{Name: "beta", Aliases: []string{"bee"}, BotUsername: "beta_bot"},
+		},
+	}), ts
+}
+
+func postTask(t *testing.T, s *Server, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.handleTask(w, httptest.NewRequest(http.MethodPost, "/task", strings.NewReader(string(b))))
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("response %q: %v", w.Body.String(), err)
+	}
+	return w.Code, out
+}
+
+func TestTaskCreateResolvesRecipient(t *testing.T) {
+	for to, want := range map[string]string{
+		"": "alpha_bot", "self": "alpha_bot",
+		"beta": "beta_bot", "Bee": "beta_bot", "@BETA_BOT": "beta_bot",
+	} {
+		s, ts := newTaskServer(t)
+		code, out := postTask(t, s, map[string]any{"action": "create", "to": to, "description": "d"})
+		if code != http.StatusOK {
+			t.Errorf("to %q: status %d %v", to, code, out)
+			continue
+		}
+		got, err := ts.GetTask(out["task_id"].(string))
+		if err != nil || got == nil || got.ToAgent != want {
+			t.Errorf("to %q: stored %+v, %v; want to_agent %q", to, got, err, want)
+		}
+		// The event is what wakes the recipient, so it needs the same name.
+		if ev, err := ts.ConsumeEvents(want); err != nil || len(ev) != 1 {
+			t.Errorf("to %q: %d events for %s, %v; want 1", to, len(ev), want, err)
+		}
+	}
+}
+
+func TestTaskCreateRejectsUnknownRecipient(t *testing.T) {
+	s, ts := newTaskServer(t)
+	code, out := postTask(t, s, map[string]any{"action": "create", "to": "betta", "description": "d"})
+	msg, _ := out["error"].(string)
+	if code != http.StatusBadRequest || !strings.Contains(msg, "beta_bot") {
+		t.Errorf("status %d error %q, want 400 naming the valid agents", code, msg)
+	}
+	if got, err := ts.RecentTasks(5); err != nil || len(got) != 0 {
+		t.Errorf("stored %d tasks, %v; want none", len(got), err)
+	}
+}
+
+// The script must hand every argument over unchanged, and show it unchanged.
+func TestTaskScriptKeepsText(t *testing.T) {
+	for _, bin := range []string{"python3", "curl"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " not installed")
+		}
+	}
+	s, ts := newTaskServer(t)
+	// Unix socket paths are limited to about 100 bytes; t.TempDir is longer
+	// than that on macOS.
+	dir, err := os.MkdirTemp("/tmp", "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "b.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("cannot listen on a unix socket here: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /task", s.handleTask)
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("../../skills/shell-task/scripts/shell-task", args...)
+		cmd.Env = append(os.Environ(), "SHELL_BRIDGE_SOCK="+sock, "SHELL_CHAT_ID=0")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	for _, text := range []string{
+		`it's the agents'`,
+		`C:\new\table`,
+		`ends with a backslash \`,
+		`'''triple''' and """double"""`,
+		"two\nlines, 中文 and $HOME `date`",
+		`'''+__import__('os').getcwd()+'''`,
+	} {
+		out, err := run("create", "--to", "beta", "--description", text, "--context", text)
+		if err != nil {
+			t.Errorf("create %q: %v: %s", text, err, out)
+			continue
+		}
+		id := strings.TrimSpace(strings.TrimPrefix(out, "Task created: "))
+		got, err := ts.GetTask(id)
+		if err != nil || got == nil {
+			t.Errorf("create %q: no task %q: %v", text, id, err)
+			continue
+		}
+		if got.Description != text || got.Context != text {
+			t.Errorf("stored %q / %q, want %q", got.Description, got.Context, text)
+		}
+		if out, err := run("status", "--id", id); err != nil || !strings.Contains(out, "Description: "+text) {
+			t.Errorf("status of %q: %v: %s", text, err, out)
+		}
+		if out, err := run("complete", "--id", id, "--result", text); err != nil {
+			t.Errorf("complete %q: %v: %s", text, err, out)
+		}
+		if got, _ := ts.GetTask(id); got == nil || got.Result != text {
+			t.Errorf("result stored as %+v, want %q", got, text)
+		}
+	}
+
+	if out, err := run("create", "--to", "betta", "--description", "d"); err == nil || !strings.Contains(out, "beta_bot") {
+		t.Errorf("unknown recipient: err %v, output %q; want a failure that lists beta_bot", err, out)
+	}
+}

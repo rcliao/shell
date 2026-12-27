@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rcliao/shell/internal/config"
 	"github.com/rcliao/shell/internal/transcript"
 )
 
@@ -30,9 +31,13 @@ func (b *Bridge) parseTaskDirectives(chatID int64, response string) string {
 		if len(sub) < 3 {
 			return match
 		}
-		toAgent := strings.TrimSpace(sub[1])
 		description := strings.TrimSpace(sub[2])
-		if toAgent == "" || description == "" {
+		if description == "" {
+			return match
+		}
+		toAgent, err := config.ResolveAgent(sub[1], b.agentBotUsername, b.peerAgents)
+		if err != nil {
+			slog.Warn("task directive not stored", "error", err)
 			return match
 		}
 

@@ -21,6 +21,7 @@ import (
 	tunnel "github.com/rcliao/shell-tunnel"
 	"github.com/rcliao/shell/internal/apps"
 	"github.com/rcliao/shell/internal/browserhandoff"
+	"github.com/rcliao/shell/internal/config"
 	"github.com/rcliao/shell/internal/memory"
 	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
@@ -66,7 +67,8 @@ type Server struct {
 	skillsReload    SkillsReloadFunc
 	skillsLoad      SkillsLoadFunc
 	timezone        string
-	botUsername     string // this agent's bot username
+	botUsername     string             // this agent's bot username
+	agents          []config.PeerAgent // who a task can be sent to
 	contextManifest func(ctx context.Context, chatID int64) (any, string)
 	killSession     KillSessionFunc
 	workspaceDir    string // agent workspace root; project doc repos live under <workspaceDir>/projects/
@@ -115,6 +117,8 @@ type Config struct {
 	SkillsLoad    SkillsLoadFunc
 	Timezone      string
 	BotUsername   string // this agent's bot username
+	// Agents are the valid task recipients: this agent and its peers.
+	Agents []config.PeerAgent
 	// ContextManifest returns the live composed system-prompt components
 	// (and full text) for a chat — the `shell context` instrument.
 	ContextManifest func(ctx context.Context, chatID int64) (any, string)
@@ -198,6 +202,7 @@ func New(cfg Config) *Server {
 		skillsLoad:      cfg.SkillsLoad,
 		timezone:        cfg.Timezone,
 		botUsername:     cfg.BotUsername,
+		agents:          cfg.Agents,
 		contextManifest: cfg.ContextManifest,
 		killSession:     cfg.KillSession,
 		workspaceDir:    cfg.WorkspaceDir,
@@ -786,7 +791,7 @@ type TaskRequest struct {
 	Action      string `json:"action"`      // create, complete, fail, list, status, legacy_complete
 	ID          int64  `json:"id"`          // legacy background task ID (numeric)
 	TaskID      string `json:"task_id"`     // delegated task ID (string hex)
-	To          string `json:"to"`          // target agent bot username (create)
+	To          string `json:"to"`          // "self", or an agent's bot username, name or alias (create)
 	Description string `json:"description"` // task description (create)
 	Context     string `json:"context"`     // context summary (create)
 	GoalID      string `json:"goal_id"`     // parent goal ID (create)
@@ -839,9 +844,10 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "description is required")
 			return
 		}
-		toAgent := req.To
-		if toAgent == "" || toAgent == "self" {
-			toAgent = s.botUsername
+		toAgent, err := config.ResolveAgent(req.To, s.botUsername, s.agents)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		fromAgent := s.botUsername
 		if fromAgent == "" {

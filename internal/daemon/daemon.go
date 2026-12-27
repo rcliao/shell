@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -945,6 +946,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		Timezone:    cfg.Scheduler.Timezone,
 		TaskStore:   taskStore,
 		BotUsername: cfg.Agent.BotUsername,
+		Agents:      taskAgents(cfg.Agent, peers),
 		// Same workspace the bridge advertises in the system prompt — project
 		// doc repos live under <workspace>/projects/<slug>/.
 		WorkspaceDir:       workspaceDir,
@@ -1534,6 +1536,19 @@ func discoverPeerAgents(peerBots []string) []config.PeerAgent {
 		})
 	}
 	return peers
+}
+
+// taskAgents lists who a task can be sent to: this agent, its discovered
+// peers, and any configured peer whose config file could not be read, which
+// is then known by its bot username only.
+func taskAgents(self config.AgentIdentity, peers []config.PeerAgent) []config.PeerAgent {
+	agents := append([]config.PeerAgent{{Name: self.Name, Aliases: self.Aliases, BotUsername: self.BotUsername}}, peers...)
+	for _, bot := range self.PeerBots {
+		if !slices.ContainsFunc(agents, func(a config.PeerAgent) bool { return strings.EqualFold(a.BotUsername, bot) }) {
+			agents = append(agents, config.PeerAgent{BotUsername: bot})
+		}
+	}
+	return agents
 }
 
 // Run starts the daemon and blocks until ctx is cancelled.

@@ -817,6 +817,17 @@ Plan states: `idle` → `drafting` → `executing` → `done` (or `blocked` → 
 
 Multi-repo support: tasks can target different repos, each with its own worktree.
 
+## Tasks Between Agents
+
+`~/.shell/shared/tasks.db` (`internal/transcript/taskstore.go`) holds tasks one
+agent gives another, or itself, plus the events that announce them. An agent
+runs `shell-task create --to <who>`; `POST /task` resolves `<who>` (`self`, a
+bot username, a name or an alias, any case) to a bot username
+(`config.ResolveAgent`), stores the task and publishes `task.created`. The
+recipient's daemon polls events by its own bot username and starts a turn. A
+name that matches no known agent gets a 400 listing the valid ones and stores
+nothing, because no daemon would ever pick that event up.
+
 ## Heartbeat System
 
 Periodic check-ins routed through Claude with full context:
