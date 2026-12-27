@@ -637,6 +637,16 @@ missed from the thread's other sessions. The message map records the
 answering session, so reactions and regenerate follow the lane. `/new`
 resets the thread's lanes too.
 
+## Idle rotation and cache warm-up
+
+Every 10 minutes the daemon rotates idle sessions that are due (flag, age or
+day boundary). A warm-up turn follows only if the session finished an
+interactive or scheduler turn in the last hour; heartbeats and earlier
+warm-ups do not count. The check reads `usage`, because warm-up prompts are
+also stored as user messages. A session left cold pays for its cache write on
+its next message. After a restart, sessions with a real turn in the last two
+hours are warmed.
+
 ## Heartbeat agenda and external events
 
 Before each heartbeat the daemon builds an **agenda**
