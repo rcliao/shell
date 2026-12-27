@@ -58,3 +58,35 @@ func TestIDArgForwardsExactly(t *testing.T) {
 		t.Fatalf("forwarded %s → %d, %v", b, got.ID, err)
 	}
 }
+
+// chat_id 0 on a prompt schedule is an agent's silent job for itself. Sending it
+// to the current chat instead would post that job's reply to people.
+func TestScheduleTarget(t *testing.T) {
+	const current = -100200300
+	cases := []struct {
+		in, action, mode string
+		want             int64
+	}{
+		{`{"chat_id":0}`, "create", "prompt", 0},
+		{`{"chat_id":"0"}`, "create", "prompt", 0},
+		{`{}`, "create", "prompt", current},
+		{`{"chat_id":""}`, "create", "prompt", current},
+		{`{"chat_id":null}`, "create", "prompt", current},
+		{`{"chat_id":0}`, "create", "notify", current},
+		{`{"chat_id":0}`, "create", "", current},
+		{`{"chat_id":0}`, "list", "", current},
+		{`{"chat_id":"42"}`, "create", "prompt", 42},
+	}
+	for _, c := range cases {
+		var p struct {
+			ChatID chatArg `json:"chat_id"`
+		}
+		if err := json.Unmarshal([]byte(c.in), &p); err != nil {
+			t.Errorf("%s: %v", c.in, err)
+			continue
+		}
+		if got := p.ChatID.scheduleTarget(c.action, c.mode, current); got != c.want {
+			t.Errorf("%s %s/%s: got %d, want %d", c.in, c.action, c.mode, got, c.want)
+		}
+	}
+}

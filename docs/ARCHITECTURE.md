@@ -888,7 +888,9 @@ Three schedule types:
 
 Three modes:
 - **notify** — plain message sent to chat
-- **prompt** — routed through Claude for reasoning
+- **prompt** — routed through Claude for reasoning. With `chat_id` 0 it is a
+  silent job an agent schedules for itself: the turn runs in the system chat and
+  nothing is delivered. A notify needs a chat, and one without is auto-paused
 - **event** — not bound to chat delivery: the fire enqueues its payload on the
   task queue and is done; a consumer owns everything downstream (projects use
   this for research passes and the Notion poll)
