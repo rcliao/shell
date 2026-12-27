@@ -311,7 +311,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			"cron":          prop("string", "Cron expression for a recurring schedule (create)"),
 			"mode":          prop("string", "notify = send the message verbatim; prompt = run it as a turn. Default notify."),
 			"tz":            prop("string", "Timezone override; defaults to the agent's configured zone"),
-			"chat_id":       idProp("Target chat; omit for the current chat."),
+			"chat_id":       idProp("Target chat; omit for the current chat. 0 with mode=prompt is a silent job for yourself: the turn runs and nothing is delivered."),
 			"all":           prop("boolean", "list: include disabled and paused schedules"),
 			"goal":          prop("string", "create: what this schedule works toward (makes it a goal schedule; needs done_criteria, project, cron)"),
 			"done_criteria": prop("string", "create with goal: the check that says the goal is reached"),
@@ -323,22 +323,22 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 		}),
 	}, func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 		var p struct {
-			Action       string `json:"action"`
-			ID           int64  `json:"id"`
-			Message      string `json:"message"`
-			At           string `json:"at"`
-			Cron         string `json:"cron"`
-			Mode         string `json:"mode"`
-			TZ           string `json:"tz"`
-			ChatID       idArg  `json:"chat_id"`
-			All          bool   `json:"all"`
-			Goal         string `json:"goal"`
-			DoneCriteria string `json:"done_criteria"`
-			Project      string `json:"project"`
-			MaxRuns      int    `json:"max_runs"`
-			Evidence     string `json:"evidence"`
-			Notes        string `json:"notes"`
-			Lessons      string `json:"lessons"`
+			Action       string  `json:"action"`
+			ID           int64   `json:"id"`
+			Message      string  `json:"message"`
+			At           string  `json:"at"`
+			Cron         string  `json:"cron"`
+			Mode         string  `json:"mode"`
+			TZ           string  `json:"tz"`
+			ChatID       chatArg `json:"chat_id"`
+			All          bool    `json:"all"`
+			Goal         string  `json:"goal"`
+			DoneCriteria string  `json:"done_criteria"`
+			Project      string  `json:"project"`
+			MaxRuns      int     `json:"max_runs"`
+			Evidence     string  `json:"evidence"`
+			Notes        string  `json:"notes"`
+			Lessons      string  `json:"lessons"`
 		}
 		if err := unmarshalArgs(req, &p); err != nil {
 			return errResult(err.Error()), nil
@@ -346,9 +346,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 		if p.Action == "" {
 			p.Action = "create"
 		}
-		if p.ChatID == 0 {
-			p.ChatID = idArg(currentChatID())
-		}
+		chatID := p.ChatID.scheduleTarget(p.Action, p.Mode, currentChatID())
 
 		if p.Action == "create" {
 			schedType := "cron"
@@ -356,7 +354,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 				schedType = "once"
 			}
 			result, err := client.call(ctx, "/schedule", map[string]any{
-				"chat_id":       p.ChatID,
+				"chat_id":       chatID,
 				"type":          schedType,
 				"at":            p.At,
 				"cron":          p.Cron,
@@ -377,7 +375,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 		result, err := client.call(ctx, "/schedules", map[string]any{
 			"action":   p.Action,
 			"id":       p.ID,
-			"chat_id":  p.ChatID,
+			"chat_id":  chatID,
 			"all":      p.All,
 			"evidence": p.Evidence,
 			"notes":    p.Notes,

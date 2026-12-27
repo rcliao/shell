@@ -255,6 +255,32 @@ func TestAutoPauseMissingChat_HeartbeatExempt(t *testing.T) {
 	}
 }
 
+// A prompt on chat 0 is an agent's silent job for itself. The API accepts it,
+// so it must run: it used to be paused on its first fire and never did.
+func TestPromptOnSystemChatRuns(t *testing.T) {
+	st := newMockStore(nil)
+	var got []string
+	s := New(st, func(int64, string) { t.Error("a silent job must not notify") },
+		func(_ context.Context, chatID int64, msg string) error {
+			if chatID != 0 {
+				t.Errorf("ran in chat %d, want the system chat", chatID)
+			}
+			got = append(got, msg)
+			return nil
+		}, "UTC")
+	s.runJob(context.Background(), ScheduleEntry{ID: 34, ChatID: 0, Message: "tidy my notes", Type: "once", Mode: "prompt"})
+
+	if len(got) != 1 || got[0] != "tidy my notes" {
+		t.Errorf("prompts run = %q, want the one job", got)
+	}
+	if reason, paused := st.pauseReasons[34]; paused {
+		t.Errorf("paused with %q", reason)
+	}
+	if runs := st.outcomes(34); len(runs) != 1 || runs[0].Outcome != OutcomeFiredOK {
+		t.Errorf("runs = %+v, want one fired_ok", runs)
+	}
+}
+
 // The dead-man's-switch flags a schedule whose last SUCCESSFUL run is older
 // than interval x 2 — the only signal that catches silence.
 func TestDeadMansSwitchThreshold(t *testing.T) {

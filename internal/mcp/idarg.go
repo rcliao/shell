@@ -57,3 +57,34 @@ func (a *idArg) UnmarshalJSON(b []byte) error {
 func idProp(desc string) map[string]any {
 	return prop("string", desc+" Pass it as a string (long Discord ids lose digits as numbers).")
 }
+
+// chatArg is a chat id that remembers whether the caller gave one. For a
+// schedule 0 is a real target, the system chat, and not the same as leaving the
+// chat out.
+type chatArg struct {
+	id    idArg
+	given bool
+}
+
+func (c *chatArg) UnmarshalJSON(b []byte) error {
+	if err := c.id.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	s := strings.TrimSpace(string(b))
+	c.given = s != "null" && strings.Trim(s, `" `) != ""
+	return nil
+}
+
+// scheduleTarget picks the chat a shell_schedule call is about. An omitted chat
+// is the current one. An explicit 0 stays 0 only when creating a prompt, the
+// silent job an agent schedules for itself. It used to become the current chat,
+// so such a job would have posted its reply there.
+func (c chatArg) scheduleTarget(action, mode string, current int64) int64 {
+	if c.id != 0 {
+		return int64(c.id)
+	}
+	if c.given && action == "create" && mode == "prompt" {
+		return 0
+	}
+	return current
+}

@@ -505,8 +505,10 @@ func (s *Scheduler) execute(ctx context.Context, sc ScheduleEntry, runID int64) 
 	// this check shipped (7/29). Event-mode schedules are exempt for a
 	// different reason: they deliver to the task queue, not to a chat, so a
 	// chat binding is optional (it lives in the payload when the consumer
-	// needs one).
-	if sc.ChatID == 0 && sc.Type != "heartbeat" && sc.Mode != ModeEvent {
+	// needs one). Prompt-mode schedules are exempt because chat 0 is how an
+	// agent schedules a silent job for itself: the turn runs in the system
+	// chat and nothing is delivered. Only a notify needs a chat to exist.
+	if sc.ChatID == 0 && sc.Type != "heartbeat" && sc.Mode != ModeEvent && sc.Mode != "prompt" {
 		slog.Error("scheduler: schedule has no chat_id, auto-pausing", "id", sc.ID, "label", sc.Label)
 		s.pause(sc.ID, PauseMissingChat)
 		return OutcomeSpawnFailed, "missing chat_id", nil
