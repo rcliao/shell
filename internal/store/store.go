@@ -1202,12 +1202,12 @@ func (s *Store) SaveMessageMap(chatID int64, userMessageID, botMessageID int, se
 	return err
 }
 
-// LastUserMessageAt returns the newest user-message time for a session
-// (zero time if none) — used to scope the post-boot warm to chats with
-// recent real activity, not chats touched only by background pings.
-func (s *Store) LastUserMessageAt(sessionID int64) (time.Time, error) {
+// LastRealTurnAt returns when a session last finished an interactive or
+// scheduler turn (zero time if never). It reads usage, not messages: warm-up
+// and other system prompts are also stored as user messages there.
+func (s *Store) LastRealTurnAt(sessionID int64) (time.Time, error) {
 	var ts sql.NullString
-	err := s.db.QueryRow(`SELECT MAX(created_at) FROM messages WHERE session_id = ? AND role = 'user'`, sessionID).Scan(&ts)
+	err := s.db.QueryRow(`SELECT MAX(created_at) FROM usage WHERE session_id = ? AND source IN ('interactive','scheduler')`, sessionID).Scan(&ts)
 	if err != nil || !ts.Valid {
 		return time.Time{}, err
 	}
@@ -1216,7 +1216,7 @@ func (s *Store) LastUserMessageAt(sessionID int64) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, nil
+	return time.Time{}, fmt.Errorf("parse usage time %q", ts.String)
 }
 
 // SaveTurnE2E stamps the owner-experienced timings onto the just-saved
