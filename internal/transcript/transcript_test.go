@@ -396,36 +396,84 @@ func TestTaskEvents(t *testing.T) {
 	}
 }
 
-func TestTaskTTLExpiry(t *testing.T) {
+// A task past its TTL is marked, never failed: rows written before the time
+// format changed count the same as new ones.
+func TestTaskOverdue(t *testing.T) {
 	ts := tempTaskStore(t)
+	now := time.Now()
+	for _, r := range []struct {
+		id      string
+		updated any
+		want    bool
+	}{
+		{"new-late", taskTime(now.Add(-2 * time.Hour)), true},
+		{"new-fresh", taskTime(now.Add(-10 * time.Minute)), false},
+		{"go-late", now.Add(-2 * time.Hour).In(time.FixedZone("PST", -8*3600)), true},
+		{"go-fresh", now.Add(-10 * time.Minute).In(time.FixedZone("JST", 9*3600)), false},
+		{"sql-late", now.Add(-2 * time.Hour).UTC().Format("2006-01-02 15:04:05"), true},
+	} {
+		if _, err := ts.CreateTask(Task{ID: r.id, FromAgent: "alpha_bot", ToAgent: "beta_bot", Description: "d"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ts.db.Exec(`UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?`, r.updated, r.updated, r.id); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ts.GetTask(r.id)
+		if err != nil || got.Overdue(now) != r.want {
+			t.Errorf("%s: %+v, %v; want overdue %v", r.id, got, err, r.want)
+		}
+	}
+	pending, err := ts.PendingTasksFor("beta_bot")
+	if err != nil || len(pending) != 5 {
+		t.Fatalf("%d pending, %v; want all 5", len(pending), err)
+	}
+	if out := FormatPendingTasksForAgent(pending); strings.Count(out, "[overdue]") != 3 {
+		t.Errorf("want 3 tasks marked overdue in %q", out)
+	}
 
-	// Create a task with 0 TTL (already expired).
-	ts.CreateTask(Task{
-		ChatID:      100,
-		FromAgent:   "pikamini_bot",
-		ToAgent:     "umbreon_bot",
-		Description: "urgent task",
-		TTLMinutes:  0, // will default to 60, so let's use the DB directly
-	})
+	late := Task{ToAgent: "beta_bot", Status: TaskWorking, TTLMinutes: 60, UpdatedAt: now.Add(-2 * time.Hour)}
+	for name, change := range map[string]func(*Task){
+		"open":      func(t *Task) { t.ToAgent = "" },
+		"completed": func(t *Task) { t.Status = TaskCompleted },
+		"long ttl":  func(t *Task) { t.TTLMinutes = 180 },
+	} {
+		task := late
+		change(&task)
+		if task.Overdue(now) {
+			t.Errorf("%s task counts as overdue", name)
+		}
+	}
+}
 
-	// Manually set TTL to -1 to force expiry.
-	ts.db.Exec(`UPDATE tasks SET ttl_minutes = 0, created_at = datetime('now', '-1 hour')`)
-
-	expired, err := ts.ExpireOverdueTasks()
+// Every time the store writes has to be one SQLite's own date functions read.
+func TestTaskTimesReadableBySQLite(t *testing.T) {
+	ts := tempTaskStore(t)
+	id, err := ts.PostTask(Task{FromAgent: "alpha_bot", Description: "d"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if expired != 1 {
-		t.Errorf("expected 1 expired task, got %d", expired)
+	for _, step := range []func() error{
+		func() error { return nil },
+		func() error { return ts.ClaimTask(id, "beta_bot") },
+		func() error { return ts.ReleaseTask(id, "beta_bot", "r") },
+		func() error { return ts.ClaimTask(id, "beta_bot") },
+		func() error { return ts.CompleteTask(id, "done") },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+		var off float64
+		if err := ts.db.QueryRow(`SELECT max(abs(julianday('now') - julianday(created_at)), abs(julianday('now') - julianday(updated_at)),
+			abs(julianday('now') - julianday(coalesce(completed_at, 'now')))) * 86400 FROM tasks`).Scan(&off); err != nil || off > 60 {
+			t.Fatalf("stored times are unreadable or %v s off: %v", off, err)
+		}
 	}
-
-	// Task should be failed now.
-	pending, err := ts.PendingTasksFor("umbreon_bot")
-	if err != nil {
+	if _, err := ts.ConsumeEvents("alpha_bot"); err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 0 {
-		t.Errorf("expected 0 pending after expiry, got %d", len(pending))
+	var bad int
+	if err := ts.db.QueryRow(`SELECT count(*) FROM events WHERE consumed_at IS NOT NULL AND datetime(consumed_at) IS NULL`).Scan(&bad); err != nil || bad != 0 {
+		t.Errorf("%d unreadable consumed_at, %v", bad, err)
 	}
 }
 

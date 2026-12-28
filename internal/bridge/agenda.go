@@ -193,7 +193,16 @@ func (b *Bridge) HeartbeatAgenda(ctx context.Context) Agenda {
 	// 5. Tasks waiting on this agent.
 	if b.taskStore != nil {
 		if pending, err := b.taskStore.PendingTasksFor(b.agentBotUsername); err == nil && len(pending) > 0 {
-			a.Items = append(a.Items, AgendaItem{"task", fmt.Sprintf("%d delegated task(s) pending for you", len(pending))})
+			text, overdue := fmt.Sprintf("%d delegated task(s) pending for you", len(pending)), 0
+			for _, t := range pending {
+				if t.Overdue(now) {
+					overdue++
+				}
+			}
+			if overdue > 0 {
+				text += fmt.Sprintf(", %d overdue: finish, release or fail those", overdue)
+			}
+			a.Items = append(a.Items, AgendaItem{"task", text})
 		}
 		if open, _, err := b.taskStore.Board(); err == nil {
 			a.Items, a.dueKeys = b.openTaskItem(now, open, a.Items, a.dueKeys)

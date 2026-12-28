@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -18,7 +19,12 @@ import (
 // newTaskServer returns a server for alpha_bot, with beta_bot as its peer.
 func newTaskServer(t *testing.T) (*Server, *transcript.TaskStore) {
 	t.Helper()
-	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	return newTaskServerAt(t, filepath.Join(t.TempDir(), "tasks.db"))
+}
+
+func newTaskServerAt(t *testing.T, dbPath string) (*Server, *transcript.TaskStore) {
+	t.Helper()
+	ts, err := transcript.OpenTaskStore(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +96,8 @@ func TestTaskScriptKeepsText(t *testing.T) {
 			t.Skip(bin + " not installed")
 		}
 	}
-	s, ts := newTaskServer(t)
+	dbPath := filepath.Join(t.TempDir(), "tasks.db")
+	s, ts := newTaskServerAt(t, dbPath)
 	// Unix socket paths are limited to about 100 bytes; t.TempDir is longer
 	// than that on macOS.
 	dir, err := os.MkdirTemp("/tmp", "task")
@@ -170,6 +177,27 @@ func TestTaskScriptKeepsText(t *testing.T) {
 	}
 	if out, err := run("complete", "--id", id, "--result", "r"); err == nil || !strings.Contains(out, "claim it first") {
 		t.Errorf("complete without a claim: err %v, output %q", err, out)
+	}
+
+	// A task past its TTL is marked on the board and in the list, and stays.
+	if out, err := run("create", "--to", "self", "--description", "slow job", "--ttl", "30"); err != nil {
+		t.Fatalf("create: %v: %s", err, out)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE tasks SET updated_at = datetime('now', '-45 minutes') WHERE description = 'slow job'`); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{
+		"board": "(waiting for alpha_bot for 45m, overdue, from alpha_bot): slow job",
+		"list":  "(self, overdue): slow job",
+	} {
+		if out, err := run(args); err != nil || !strings.Contains(out, want) {
+			t.Errorf("%s: %v: %s; want %q", args, err, out, want)
+		}
 	}
 
 	if out, err := run("create", "--to", "betta", "--description", "d"); err == nil || !strings.Contains(out, "beta_bot") {

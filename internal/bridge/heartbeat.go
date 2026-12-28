@@ -89,6 +89,9 @@ func (b *Bridge) enrichHeartbeatPrompt(ctx context.Context, chatID int64, msg st
 				if t.FromAgent != t.ToAgent {
 					src = t.FromAgent
 				}
+				if t.Overdue(time.Now()) {
+					src += ", overdue"
+				}
 				id := t.ID
 				if len(id) > 12 {
 					id = id[:12]

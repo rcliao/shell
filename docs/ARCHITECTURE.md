@@ -841,7 +841,8 @@ nothing, because no daemon would ever pick that event up.
 A task can also be open to any agent (`shell-task post`, stored with an empty
 recipient). Open tasks send no event: they show in each agent's heartbeat
 agenda and in `shell-task board`. `claim` gives one to the claimer, `release`
-puts it back. See `docs/DESIGN-TASK-BOARD.md`.
+puts it back. A task an agent has had for longer than its TTL is shown as
+overdue; nothing fails it. See `docs/DESIGN-TASK-BOARD.md`.
 
 ## Heartbeat System
 

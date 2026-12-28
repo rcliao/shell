@@ -85,12 +85,14 @@ Before diving into a complex request, consider:
 
 Don't over-decompose simple requests. Tasks are for multi-step or collaborative work.
 
-## TTL — tasks are for ACTIVE work, not waiting
+## TTL: a task you have had too long is shown as overdue
 
-Every task auto-FAILS when its TTL expires (default **60 minutes**; the sweeper
-runs continuously). Tasks are a hand-off/decomposition mechanism for work being
-done NOW — never a timer. For "check again tomorrow", "in N hours", or any
-real wait, use the shell-schedule skill instead (this failure happened twice
-on 7/15: a 24h re-check self-task silently expired at 60min). If a task
-legitimately needs longer active work, pass a bigger `--ttl <minutes>` at
-creation.
+A task sent to you or claimed by you counts as overdue once its TTL has passed
+(default **60 minutes**, set with `--ttl <minutes>`). The board, your pending
+list and your heartbeat agenda say so. Nothing is ever failed automatically:
+finish it, `release` it, or `fail` it with a reason. Claiming a task starts
+its clock, and an open task on the board is never overdue.
+
+Tasks are for work being done now, not a timer: nothing wakes you when one is
+due. For "check again tomorrow", "in N hours", or any real wait, use the
+shell-schedule skill.

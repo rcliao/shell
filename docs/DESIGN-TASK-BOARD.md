@@ -1,6 +1,6 @@
 # Design: the task board
 
-Status: recipient check merged first; the board is the second PR, the overdue mark the third (2026-12-27).
+Status: built (2026-12-27) in three PRs: the recipient check, the board, the overdue mark.
 
 ## Intent
 
@@ -27,6 +27,9 @@ nothing showed who had it, so two agents could start the same work.
    the board too, as waiting for that agent until it claims them.
 6. An unknown recipient is an error, not a stored task (Evidence 1).
 7. Overdue tasks are shown as overdue, never failed automatically (Evidence 2).
+   A task is overdue when an agent has had it, sent or claimed, for longer than
+   its TTL. An open task never is. The check is made in Go, which reads both
+   the old time format and the new one.
 
 ## Data flow
 
@@ -68,6 +71,11 @@ nothing showed who had it, so two agents could start the same work.
 A daemon still on the old version ignores rows with an empty recipient, so the
 agents can restart in any order.
 
+Step 3 needs one care: both daemons should restart within the hour. The old
+version still has the auto-fail sweep, and it can read the times the new
+version writes, so it would fail tasks older than their TTL. For the same
+reason, don't roll one daemon back past step 3 while tasks are unfinished.
+
 ## Out of scope
 
 Priorities, due dates, more than one holder, and moving to the per-agent queue.
@@ -76,7 +84,7 @@ Priorities, due dates, more than one holder, and moving to the per-agent queue.
 
 1. Three tasks had been sent to a name that is not a bot username. All were
    accepted; their `task.created` events were never consumed.
-2. `datetime(created_at, …)` is NULL for 130 of 134 tasks, because the driver
+2. Before step 3: `datetime(created_at, …)` is NULL for 130 of 134 tasks, because the driver
    stores Go's time string with a monotonic suffix. `ExpireOverdueTasks`
    compares against NULL and never matches. 12 of 127 finished tasks ran past
    their TTL and still completed, so the sweep as written would have failed

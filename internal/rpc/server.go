@@ -798,7 +798,7 @@ type TaskRequest struct {
 	GoalID      string `json:"goal_id"`     // parent goal ID (create)
 	Result      string `json:"result"`      // result text (complete/fail)
 	Reason      string `json:"reason"`      // why (fail, release)
-	TTLMinutes  int    `json:"ttl_minutes"` // auto-fail deadline (create; default 60)
+	TTLMinutes  int    `json:"ttl_minutes"` // shown as overdue after this long (create, post; default 60)
 }
 
 func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
@@ -927,6 +927,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 				"status":      t.Status,
 				"goal_id":     t.GoalID,
 				"created_at":  t.CreatedAt.Format(time.RFC3339),
+				"overdue":     t.Overdue(time.Now()),
 			})
 		}
 		writeJSON(w, map[string]any{"ok": true, "tasks": items, "count": len(items)})
@@ -1031,6 +1032,7 @@ func (s *Server) handleTaskBoard(w http.ResponseWriter, req TaskRequest) {
 					"context":     t.Context,
 					"status":      t.Status,
 					"age_minutes": int(time.Since(t.UpdatedAt).Minutes()),
+					"overdue":     t.Overdue(time.Now()),
 				})
 			}
 			return out

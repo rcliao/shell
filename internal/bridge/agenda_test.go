@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -306,5 +307,39 @@ func TestAgendaOpenTasks(t *testing.T) {
 	}
 	if a := b.HeartbeatAgenda(context.Background()); !a.Empty() {
 		t.Errorf("a task another agent claimed is on the agenda: %+v", a.Items)
+	}
+}
+
+func TestAgendaOverdueTask(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "shell.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	ts, err := transcript.OpenTaskStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.CloseTaskStore()
+	b := &Bridge{store: st, taskStore: ts, agentBotUsername: "beta_bot"}
+	for _, id := range []string{"late", "fresh"} {
+		if _, err := ts.CreateTask(transcript.Task{ID: id, FromAgent: "alpha_bot", ToAgent: "beta_bot", Description: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "2 delegated task(s) pending for you") || strings.Contains(r, "overdue") {
+		t.Errorf("agenda %q, want 2 pending and none overdue", r)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE tasks SET updated_at = datetime('now', '-2 hours') WHERE id = 'late'`); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "2 delegated task(s) pending for you, 1 overdue") {
+		t.Errorf("agenda %q does not say one is overdue", r)
 	}
 }

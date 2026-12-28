@@ -127,7 +127,7 @@ for title, key in (('Open', 'open'), ('Taken', 'held')):
     print(f'{title}: {len(tasks)}')
     for t in tasks:
         verb = 'held by' if t['status'] == 'working' else 'waiting for'
-        who = f\"{verb} {t['to']} for {age(t['age_minutes'])}, \" if key == 'held' else ''
+        who = f\"{verb} {t['to']} for {age(t['age_minutes'])}{', overdue' if t.get('overdue') else ''}, \" if key == 'held' else ''
         print(f\"- {t['id']} ({who}from {t['from']}): {t['description']}\")
 "
       ;;
@@ -141,6 +141,7 @@ if not tasks:
 else:
     for t in tasks:
         src = 'self' if t['from'] == t['to'] else t['from']
+        if t.get('overdue'): src += ', overdue'
         print(f\"- {t['id'][:12]} ({src}): {t['description']}\")
     print(f\"\n{d['count']} pending task(s).\")
 "
