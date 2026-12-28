@@ -1031,6 +1031,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		sched = scheduler.New(adapter, onNotify, onPrompt, cfg.Scheduler.Timezone)
 		sched.SetRestartHold(br.HoldRestart)
 		sched.SetQuietHours(cfg.Scheduler.QuietHourStart, cfg.Scheduler.QuietHourEnd)
+		sched.SetOwnerChat(cfg.Agent.OwnerChatID)
 		sched.SetHeartbeatPrompt(func(ctx context.Context, chatID int64, msg string) (string, error) {
 			// The agenda (docs/DESIGN-HEARTBEAT-AGENDA-EVENTS.md): what needs
 			// the agent now. Nothing, and not a deep beat: no turn at all —

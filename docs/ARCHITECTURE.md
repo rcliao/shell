@@ -940,6 +940,24 @@ Three modes:
 
 1-minute tick loop checks `GetDueSchedules()` and fires matching entries.
 
+**Missed fires** (`internal/scheduler/replay.go`, durable queue only). After the
+daemon or the machine was down, only the latest missed occurrence of a schedule
+is considered, and it runs only before its deadline:
+
+| Schedule | Still runs until |
+|----------|------------------|
+| one-shot, or cron rarer than daily | 24h after it was due |
+| daily cron (smallest gap between coming runs is one day) | end of that local day |
+| more frequent cron | 1h after it was due |
+| heartbeat | its own interval (unchanged) |
+
+No deadline is shorter than 1h. A replay that would post to a chat waits for
+quiet hours to end, and a daily job is not held into the next day. A late notify
+message ends with when it was due; a late prompt job is told the same. Past the
+deadline the run is recorded as `dropped_missed`, `last_run_at` is left alone,
+and `agent.owner_chat_id` gets one line listing what was dropped. Pausing and
+resuming a schedule replays nothing.
+
 **Goal schedules** (design `docs/DESIGN-AGENT-LOOPS.md`, step 2). A schedule
 row can carry a goal: `goal`, `done_criteria`, `goal_notes`, `goal_project`,
 `max_runs`, `goal_runs` and `goal_status` (open, done, impossible, expired or

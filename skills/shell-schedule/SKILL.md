@@ -114,13 +114,16 @@ The SHELL_CHAT_ID environment variable is used automatically.
 - `shell job-runs [n] [--schedule <id>] [--config <path>]` — the fire ledger.
   One row per fire ATTEMPT with outcome `fired_ok` | `spawn_failed` |
   `turn_failed` | `skipped_quiet_hours` | `skipped_disabled` |
-  `skipped_overlap` | `interrupted` | `running`. Use it when a reminder
+  `skipped_overlap` | `dropped_missed` | `interrupted` | `running`. Use it when a reminder
   "didn't arrive": it distinguishes a schedule that never fired from one that
   fired and failed. (`shell_schedule(action="describe")` gives you the same
   history without leaving the tool.)
 
 Outcomes worth recognizing:
 
+- `dropped_missed` — it came due while the daemon or machine was down and was
+  too old to run. A one-shot or rarer-than-daily job still runs up to 24h late,
+  a daily job only on the same day, a more frequent one within an hour.
 - `skipped_overlap` — the previous run was still going, so this fire was
   dropped (heartbeats) or queued (reminders). Normal under load, not an error.
 - `interrupted` — the daemon restarted mid-run. The work did not finish.

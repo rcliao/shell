@@ -124,13 +124,15 @@ type firePayload struct {
 	Mode       string    `json:"mode"`
 	Overlap    string    `json:"overlap"`
 	NextRunAt  time.Time `json:"next_run_at"`
+	Late       bool      `json:"late,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 func encodeFirePayload(e ScheduleEntry) (string, error) {
 	b, err := json.Marshal(firePayload{
 		ScheduleID: e.ID, ChatID: e.ChatID, Label: e.Label, Message: e.Message,
 		Schedule: e.Schedule, Timezone: e.Timezone, Type: e.Type, Mode: e.Mode,
-		Overlap: e.Overlap, NextRunAt: e.NextRunAt,
+		Overlap: e.Overlap, NextRunAt: e.NextRunAt, Late: e.Late, ExpiresAt: e.ExpiresAt,
 	})
 	return string(b), err
 }
@@ -143,7 +145,7 @@ func decodeFirePayload(s string) (ScheduleEntry, error) {
 	return ScheduleEntry{
 		ID: p.ScheduleID, ChatID: p.ChatID, Label: p.Label, Message: p.Message,
 		Schedule: p.Schedule, Timezone: p.Timezone, Type: p.Type, Mode: p.Mode,
-		Overlap: p.Overlap, NextRunAt: p.NextRunAt,
+		Overlap: p.Overlap, NextRunAt: p.NextRunAt, Late: p.Late, ExpiresAt: p.ExpiresAt,
 	}, nil
 }
 
@@ -229,8 +231,11 @@ func (s *Scheduler) submitToQueue(sc ScheduleEntry, policy OverlapPolicy, occurr
 		}
 	}
 
-	ttl := defaultFireTTL(s.scheduleInterval(sc))
-	created, err := s.queue.EnqueueFire(sc, occurrence, occurrence.Add(ttl), fireMaxAttempts)
+	expires := sc.ExpiresAt
+	if expires.IsZero() {
+		expires = occurrence.Add(defaultFireTTL(s.scheduleInterval(sc)))
+	}
+	created, err := s.queue.EnqueueFire(sc, occurrence, expires, fireMaxAttempts)
 	if err != nil {
 		slog.Error("scheduler: failed to enqueue fire", "id", sc.ID, "label", sc.Label, "error", err)
 		return false
@@ -389,6 +394,16 @@ func (s *Scheduler) handleScheduleFire(ctx context.Context, t LeasedTask) (strin
 		// Undecodable payload is permanent: the same bytes will not parse on a
 		// retry either. Fail it so it stops consuming workers.
 		return "", fmt.Errorf("undecodable fire payload: %w", err)
+	}
+	// A fire interrupted by a crash and picked up much later is a replay too.
+	if t.Attempt > 1 && entry.Type != "heartbeat" && time.Since(entry.NextRunAt) > lateAfter {
+		entry.Late = true
+		// Within the hour it runs at once, as it always did.
+		if time.Since(entry.NextRunAt) > minFireTTL {
+			if held, herr := s.holdForMorning(entry, time.Now()); held {
+				return "", herr
+			}
+		}
 	}
 	s.runJob(ctx, entry)
 	return "", nil

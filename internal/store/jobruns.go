@@ -39,6 +39,9 @@ const (
 	// OutcomeSkippedOverlap means the previous run of this schedule was still
 	// in flight and the schedule's overlap policy said not to start another.
 	OutcomeSkippedOverlap = "skipped_overlap"
+	// OutcomeDroppedMissed means the fire came due while the scheduler was not
+	// running and was too old to replay.
+	OutcomeDroppedMissed = "dropped_missed"
 	// OutcomeInterrupted marks a run that was still 'running' when the process
 	// restarted. Set by ReapRunningJobRuns at startup — without it a crashed
 	// turn stays 'running' forever and reads as healthy.

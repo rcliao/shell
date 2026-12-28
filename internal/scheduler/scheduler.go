@@ -55,6 +55,7 @@ const (
 	OutcomeTurnFailed        = "turn_failed"
 	OutcomeSkippedQuietHours = "skipped_quiet_hours"
 	OutcomeSkippedOverlap    = "skipped_overlap"
+	OutcomeDroppedMissed     = "dropped_missed"
 )
 
 // Auto-pause reasons (mirror the store constants).
@@ -78,6 +79,11 @@ type ScheduleEntry struct {
 	NextRunAt time.Time
 	// Overlap is the stored overlap policy; empty means the type default.
 	Overlap string
+
+	// Set per fire by planFire, not stored on the schedule row.
+	ExpiresAt time.Time // zero = derive from the cadence
+	NotBefore time.Time // zero = run now
+	Late      bool      // a replay of a missed occurrence
 }
 
 // NotifyFunc sends a plain text message to a chat.
@@ -155,6 +161,11 @@ type Scheduler struct {
 	// handlers maps task kind to handler. Written during wiring, read by the
 	// workers, so it must be fully populated before Run starts.
 	handlers map[string]Handler
+	// ownerChatID is told about dropped fires; dropped holds the lines not yet
+	// sent.
+	ownerChatID int64
+	droppedMu   sync.Mutex
+	dropped     []string
 	// restartHold keeps a graceful restart waiting; nil means nothing does.
 	restartHold func() (release func())
 }
@@ -214,6 +225,11 @@ func (s *Scheduler) holdRestart() (release func()) {
 		return func() {}
 	}
 	return s.restartHold()
+}
+
+// SetOwnerChat sets who is told about fires dropped after an outage.
+func (s *Scheduler) SetOwnerChat(chatID int64) {
+	s.ownerChatID = chatID
 }
 
 // SetQuietHours configures the quiet hours window for heartbeats.
@@ -292,6 +308,17 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 
 	for _, sc := range schedules {
+		// Only the durable queue has deadlines; the in-memory dispatcher runs
+		// whatever is due.
+		if s.queue != nil && sc.Type != "heartbeat" {
+			planned, run := s.planFire(sc, now)
+			if !run {
+				s.dropMissed(planned)
+				s.advance(planned, now, time.Time{})
+				continue
+			}
+			sc = planned
+		}
 		policy := ParseOverlapPolicy(sc.Overlap, sc.Type)
 		submitted := false
 		if s.queue != nil {
@@ -310,8 +337,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 		// here also fixes the semantics: a crash mid-turn leaves a visible
 		// 'running' row (reaped to 'interrupted') instead of silently re-firing
 		// on restart and delivering the same reminder twice.
-		s.advance(sc, now)
+		s.advance(sc, now, now)
 	}
+	s.reportDropped()
 
 	// Poll shared task store for pending task events.
 	s.pollTasks()
@@ -596,6 +624,7 @@ func (s *Scheduler) execute(ctx context.Context, sc ScheduleEntry, runID int64) 
 	if sc.Label != "" && sc.Mode == "notify" {
 		msg = "\u23f0 " + sc.Label + "\n\n" + msg
 	}
+	msg = s.markLate(sc, msg)
 
 	switch sc.Mode {
 	case ModeEvent:
@@ -631,12 +660,14 @@ func (s *Scheduler) pause(id int64, reason string) {
 	}
 }
 
-func (s *Scheduler) advance(sc ScheduleEntry, now time.Time) {
+// advance moves a schedule past its due occurrence. A zero lastRun (nothing
+// ran) leaves last_run_at as it was.
+func (s *Scheduler) advance(sc ScheduleEntry, now, lastRun time.Time) {
 	if sc.Type == "once" {
 		if err := s.store.DisableSchedule(sc.ID); err != nil {
 			slog.Error("scheduler: failed to disable one-shot", "id", sc.ID, "error", err)
 		}
-		if err := s.store.UpdateScheduleNextRun(sc.ID, now, now); err != nil {
+		if err := s.store.UpdateScheduleNextRun(sc.ID, now, lastRun); err != nil {
 			slog.Error("scheduler: failed to update last_run", "id", sc.ID, "error", err)
 		}
 		return
@@ -700,7 +731,7 @@ func (s *Scheduler) advance(sc ScheduleEntry, now time.Time) {
 		interval = following.Sub(exactLocal)
 	}
 	nextRun := applyJitter(exact, interval, following.UTC(), s.jitterFor(sc.ID))
-	s.persistNextRun(sc.ID, nextRun, exact, now)
+	s.persistNextRun(sc.ID, nextRun, exact, lastRun)
 }
 
 // persistNextRun writes the jittered firing moment (next_run_at) alongside the

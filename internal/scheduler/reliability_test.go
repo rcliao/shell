@@ -66,7 +66,7 @@ func TestSchedulerJitterKeepsExactExpectedNext(t *testing.T) {
 	now := time.Date(2026, 7, 29, 12, 0, 30, 0, time.UTC)
 	entry := ScheduleEntry{ID: 11, ChatID: 1, Message: "m", Schedule: "*/10 * * * *",
 		Type: "cron", Mode: "notify", Timezone: "UTC"}
-	s.advance(entry, now)
+	s.advance(entry, now, now)
 
 	exact := st.expectedNext[11]
 	fire := st.nextRuns[11]
@@ -215,7 +215,7 @@ func TestAutoPauseRecordsReason(t *testing.T) {
 	for _, c := range cases {
 		st := newMockStore(nil)
 		s := New(st, func(int64, string) {}, nil, "UTC")
-		s.advance(c.entry, time.Now().UTC())
+		s.advance(c.entry, time.Now().UTC(), time.Now().UTC())
 		if !st.disabled[c.entry.ID] {
 			t.Errorf("%s: schedule should be auto-paused", c.name)
 		}

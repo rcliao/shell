@@ -1567,6 +1567,10 @@ func (s *Store) GetDueSchedules(now time.Time) ([]Schedule, error) {
 
 // UpdateScheduleNextRun updates the next and last run times for a schedule.
 func (s *Store) UpdateScheduleNextRun(id int64, nextRun time.Time, lastRun time.Time) error {
+	if lastRun.IsZero() { // nothing ran: keep last_run_at
+		_, err := s.db.Exec(`UPDATE schedules SET next_run_at = ? WHERE id = ?`, nextRun, id)
+		return err
+	}
 	_, err := s.db.Exec(`UPDATE schedules SET next_run_at = ?, last_run_at = ? WHERE id = ?`, nextRun, lastRun, id)
 	return err
 }
