@@ -250,3 +250,27 @@ func TestReclaimedFireIsHeldOvernight(t *testing.T) {
 		t.Fatalf("held fires = %d, %v; want 1", n, err)
 	}
 }
+
+// A job set inside quiet hours that is only a little late still goes out.
+func TestSlightlyLateNightJobRunsAtOnce(t *testing.T) {
+	r := newReplayRig(t)
+	r.s.SetQuietHours(22, 7)
+	due := time.Date(2027, 1, 5, 23, 0, 0, 0, time.UTC)
+	for typ, expr := range map[string]string{"once": "", "cron": "0 23 * * *"} {
+		sc := ScheduleEntry{ID: 1, ChatID: 42, Type: typ, Schedule: expr, Timezone: "UTC", Mode: "notify", NextRunAt: due}
+		if got, run := r.s.planFire(sc, due.Add(10*time.Minute)); !run || !got.NotBefore.IsZero() {
+			t.Errorf("%s: run=%v notBefore=%v, want at once", typ, run, got.NotBefore)
+		}
+	}
+}
+
+// A twice-daily job is judged by its latest missed time, not its oldest.
+func TestFrequentCronRunsTheLatestMissed(t *testing.T) {
+	r := newReplayRig(t)
+	sc := ScheduleEntry{ID: 1, ChatID: 42, Type: "cron", Schedule: "0 9,21 * * *", Timezone: "UTC", Mode: "notify",
+		NextRunAt: time.Date(2027, 1, 4, 21, 0, 0, 0, time.UTC)}
+	want := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	if got, run := r.s.planFire(sc, want.Add(10*time.Minute)); !run || !got.NextRunAt.Equal(want) {
+		t.Fatalf("planFire = %v run=%v, want %v", got.NextRunAt, run, want)
+	}
+}

@@ -76,11 +76,9 @@ func (s *Scheduler) planFire(sc ScheduleEntry, now time.Time) (planned ScheduleE
 		}
 		occ := sc.NextRunAt.In(loc)
 		kind = cronCadence(cron, occ)
-		if kind != cadenceFrequent {
-			for next := cron.Next(occ); !next.IsZero() && !next.After(now); next = cron.Next(occ) {
-				occ = next
-				sc.NextRunAt = next.UTC()
-			}
+		for next := cron.Next(occ); !next.IsZero() && !next.After(now); next = cron.Next(occ) {
+			occ = next
+			sc.NextRunAt = next.UTC()
 		}
 	}
 
@@ -98,11 +96,12 @@ func (s *Scheduler) planFire(sc ScheduleEntry, now time.Time) (planned ScheduleE
 	}
 
 	// A replay that would post to a person waits out quiet hours. Silent jobs
-	// (chat 0) and events run at once.
+	// (chat 0) and events run at once, and so does anything under an hour late:
+	// a job set for 23:00 on purpose still goes out at 23:06.
 	if kind != cadenceFrequent && now.Sub(occ) > lateAfter {
 		sc.Late = true
 		local := now.In(s.loadLocation(s.defaultTZ))
-		if sc.ChatID != 0 && sc.Mode != ModeEvent && s.isQuietAt(local) {
+		if now.Sub(occ) > minFireTTL && sc.ChatID != 0 && sc.Mode != ModeEvent && s.isQuietAt(local) {
 			sc.NotBefore = s.nextWakeTime(local).UTC()
 			// A daily job does not spill into the next day; the others get
 			// time to run after the wait.
