@@ -30,34 +30,35 @@ if [ -z "$TYPE" ] || [ -z "$MESSAGE" ]; then
   exit 1
 fi
 
-BODY=$(python3 -c "
-import json
-d = {
-    'chat_id': int('$CHAT_ID'),
-    'type': '$TYPE',
-    'message': '''$MESSAGE''',
-}
-if '$AT': d['at'] = '$AT'
-if '$EXPR': d['cron'] = '$EXPR'
-if '$TZ': d['tz'] = '$TZ'
-if '$MODE': d['mode'] = '$MODE'
+# Build the JSON body. The values go to python through the environment, never
+# into its source: pasted in, a quote broke the call, a backslash changed the
+# text, and the text could run as code.
+BODY=$(S_CHAT_ID="$CHAT_ID" S_TYPE="$TYPE" S_MESSAGE="$MESSAGE" S_AT="$AT" S_CRON="$EXPR" \
+  S_TZ="$TZ" S_MODE="$MODE" python3 -c '
+import json, os
+env = os.environ
+d = {"chat_id": int(env["S_CHAT_ID"]), "type": env["S_TYPE"], "message": env["S_MESSAGE"]}
+for key in ("at", "cron", "tz", "mode"):
+    value = env["S_" + key.upper()]
+    if value: d[key] = value
 print(json.dumps(d))
-")
+')
 
 RESP=$(curl -s --unix-socket "$SOCK" "$URL" -X POST -H "Content-Type: application/json" -d "$BODY")
 
-if echo "$RESP" | grep -q '"error"'; then
-  echo "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin).get('error',''))" 2>/dev/null || echo "$RESP"
+# printf, not echo: sh's echo expands the backslashes in JSON.
+if printf '%s' "$RESP" | grep -q '"error"'; then
+  printf '%s' "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin).get('error',''))" 2>/dev/null || printf '%s\n' "$RESP"
   exit 1
 fi
 
 # Print confirmation. Registration is idempotent: an identical payload returns
 # the EXISTING row, and the output says so instead of implying a new schedule.
-python3 -c "
+printf '%s' "$RESP" | python3 -c "
 import sys, json
 r = json.load(sys.stdin)
 verb = 'created' if r.get('created', True) else 'already existed'
 print(f\"Schedule #{r['id']} {verb} ({r['type']}), next run: {r['next_run']}\")
 for t in r.get('next_runs') or []:
     print(f'  next fire: {t}')
-" <<< "$RESP" 2>/dev/null || echo "$RESP"
+" 2>/dev/null || printf '%s\n' "$RESP"
