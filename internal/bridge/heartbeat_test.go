@@ -2,8 +2,11 @@ package bridge
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rcliao/shell/internal/transcript"
 )
 
 // Deep heartbeats must include the V2-H47 lesson-to-action block; light
@@ -131,5 +134,34 @@ func TestActiveHeartbeatChats_OnePerChat(t *testing.T) {
 	}
 	if seen[-100200300] != 1 || seen[42] != 1 || seen[SystemChatID] != 0 || len(chats) != 2 {
 		t.Fatalf("activeHeartbeatChats = %v, want each real chat exactly once", chats)
+	}
+}
+
+// complete, fail and claim only accept a whole task id, so a shortened one in
+// the prompt cannot be acted on.
+func TestEnrichHeartbeatPrompt_FullTaskIDs(t *testing.T) {
+	b := testBridgeWithMemory(t)
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ts.CloseTaskStore() })
+	b.taskStore, b.agentBotUsername = ts, "beta_bot"
+	var ids []string
+	for range 2 {
+		id, err := ts.CreateTask(transcript.Task{FromAgent: "alpha_bot", ToAgent: "beta_bot", Description: "d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := ts.CompleteTask(ids[1], "done"); err != nil {
+		t.Fatal(err)
+	}
+	p := b.enrichHeartbeatPrompt(context.Background(), SystemChatID, "check in", false)
+	for _, want := range []string{"- Task " + ids[0] + " (", "✅ " + ids[1] + " ("} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt does not contain %q:\n%s", want, p)
+		}
 	}
 }

@@ -142,7 +142,7 @@ else:
     for t in tasks:
         src = 'self' if t['from'] == t['to'] else t['from']
         if t.get('overdue'): src += ', overdue'
-        print(f\"- {t['id'][:12]} ({src}): {t['description']}\")
+        print(f\"- {t['id']} ({src}): {t['description']}\")
     print(f\"\n{d['count']} pending task(s).\")
 "
       ;;
