@@ -12,6 +12,7 @@ import (
 // newTestStore opens a fresh ghost sandbox for one test.
 func newTestStore(t *testing.T) (memory.Store, func()) {
 	t.Helper()
+	t.Setenv("GHOST_EMBED_PROVIDER", "none") // else the first write downloads an 86 MB model
 	tmp, err := os.CreateTemp("", "topic-test-*.db")
 	if err != nil {
 		t.Fatal(err)
