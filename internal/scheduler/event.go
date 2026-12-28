@@ -89,8 +89,14 @@ func (s *Scheduler) fireEvent(sc ScheduleEntry) (outcome, errMsg string, err err
 	}
 
 	occurrence := sc.NextRunAt
+	// The consumer's time to start counts from when the event is enqueued, or a
+	// replayed fire would be born expired.
+	from := time.Now().UTC()
+	if occurrence.After(from) {
+		from = occurrence
+	}
 	created, qerr := s.queue.EnqueueEvent(kind, payload, eventPartitionKey(kind, payload),
-		sc.ID, occurrence, occurrence.Add(eventFireTTL))
+		sc.ID, occurrence, from.Add(eventFireTTL))
 	if qerr != nil {
 		return OutcomeTurnFailed, qerr.Error(), qerr
 	}

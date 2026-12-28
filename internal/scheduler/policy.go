@@ -9,9 +9,9 @@ import (
 //
 // Vocabulary borrowed from Temporal Schedules, which solved this interface
 // before us. Deliberately NOT borrowed: durable/event-sourced execution and
-// backfill. This is a single-node family deployment, and replaying missed
-// occurrences is a documented non-goal — a schedule paused for a week must not
-// fire seven times on resume.
+// backfill. This is a single-node family deployment. After an outage at most
+// the latest missed occurrence of a schedule is replayed (replay.go), and a
+// schedule paused for a week must not fire seven times on resume.
 
 // OverlapPolicy decides what happens when a schedule comes due while its
 // previous run is still in flight.

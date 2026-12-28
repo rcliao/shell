@@ -102,9 +102,15 @@ func (a *StoreAdapter) EnqueueFire(entry ScheduleEntry, occurrence, expiresAt ti
 		return false, err
 	}
 	exp := expiresAt
+	var notBefore *time.Time
+	if !entry.NotBefore.IsZero() {
+		nb := entry.NotBefore
+		notBefore = &nb
+	}
 	_, created, err := a.s.EnqueueTask(store.Task{
-		Kind:   TaskKindScheduleFire,
-		Source: store.TaskSourceScheduler,
+		NotBefore: notBefore,
+		Kind:      TaskKindScheduleFire,
+		Source:    store.TaskSourceScheduler,
 		IdempotencyKey: store.DeriveIdempotencyKey(
 			TaskKindScheduleFire,
 			strconv.FormatInt(entry.ID, 10),
