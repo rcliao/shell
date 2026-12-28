@@ -149,7 +149,75 @@ func TestTaskScriptKeepsText(t *testing.T) {
 		}
 	}
 
+	out, err := run("post", "--description", "it's open", "--context", "result goes to the ops chat")
+	if err != nil {
+		t.Fatalf("post: %v: %s", err, out)
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(out, "Task posted to the board: "))
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"board"}, "Open: 1\n- " + id + " (from alpha_bot): it's open\nTaken: 0"},
+		{[]string{"claim", "--id", id}, "is yours (from alpha_bot).\nDescription: it's open\nContext: result goes to the ops chat"},
+		{[]string{"board"}, "Open: 0\nTaken: 1\n- " + id + " (held by alpha_bot for 0m, from alpha_bot): it's open"},
+		{[]string{"release", "--id", id, "--reason", "can't"}, "back on the board"},
+		{[]string{"status", "--id", id}, "To: anyone"},
+	} {
+		if out, err := run(step.args...); err != nil || !strings.Contains(out, step.want) {
+			t.Errorf("%v: %v: %s; want %q", step.args, err, out, step.want)
+		}
+	}
+	if out, err := run("complete", "--id", id, "--result", "r"); err == nil || !strings.Contains(out, "claim it first") {
+		t.Errorf("complete without a claim: err %v, output %q", err, out)
+	}
+
 	if out, err := run("create", "--to", "betta", "--description", "d"); err == nil || !strings.Contains(out, "beta_bot") {
 		t.Errorf("unknown recipient: err %v, output %q; want a failure that lists beta_bot", err, out)
+	}
+}
+
+func TestTaskBoardActions(t *testing.T) {
+	alpha, ts := newTaskServer(t)
+	alpha.notify = func(int64, int64, string) error {
+		t.Error("the board wrote in a chat")
+		return nil
+	}
+	beta := New(Config{SocketPath: "unused", TaskStore: ts, BotUsername: "beta_bot", Notify: alpha.notify})
+
+	if code, _ := postTask(t, alpha, map[string]any{"action": "post"}); code != http.StatusBadRequest {
+		t.Errorf("post without a description: status %d, want 400", code)
+	}
+	if code, _ := postTask(t, alpha, map[string]any{"action": "post", "to": "beta", "description": "d"}); code != http.StatusBadRequest {
+		t.Errorf("post with a recipient: status %d, want 400", code)
+	}
+	_, out := postTask(t, alpha, map[string]any{"action": "post", "description": "open job", "chat_id": 7})
+	id, _ := out["task_id"].(string)
+	if id == "" {
+		t.Fatalf("post returned %v", out)
+	}
+	if code, out := postTask(t, beta, map[string]any{"action": "claim", "task_id": id}); code != http.StatusOK || out["description"] != "open job" {
+		t.Fatalf("claim: %d %v, want the task", code, out)
+	}
+	code, out := postTask(t, alpha, map[string]any{"action": "claim", "task_id": id})
+	if msg, _ := out["error"].(string); code != http.StatusConflict || !strings.Contains(msg, "taken by beta_bot") {
+		t.Errorf("second claim: %d %v, want 409 taken by beta_bot", code, out)
+	}
+	_, out = postTask(t, alpha, map[string]any{"action": "board"})
+	if held, _ := out["held"].([]any); len(held) != 1 || held[0].(map[string]any)["to"] != "beta_bot" {
+		t.Errorf("board %v, want one task held by beta_bot", out)
+	}
+	if code, _ := postTask(t, beta, map[string]any{"action": "release", "task_id": id}); code != http.StatusBadRequest {
+		t.Errorf("release without a reason: status %d, want 400", code)
+	}
+	if code, out := postTask(t, beta, map[string]any{"action": "release", "task_id": id, "reason": "busy"}); code != http.StatusOK {
+		t.Errorf("release: %d %v", code, out)
+	}
+	_, out = postTask(t, beta, map[string]any{"action": "claim", "task_id": id})
+	if ctx, _ := out["context"].(string); !strings.Contains(ctx, "busy") {
+		t.Errorf("claim returned context %q, want the release reason", ctx)
+	}
+	if code, out := postTask(t, beta, map[string]any{"action": "complete", "task_id": id, "result": "r"}); code != http.StatusOK {
+		t.Errorf("complete: %d %v", code, out)
 	}
 }

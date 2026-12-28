@@ -838,6 +838,11 @@ recipient's daemon polls events by its own bot username and starts a turn. A
 name that matches no known agent gets a 400 listing the valid ones and stores
 nothing, because no daemon would ever pick that event up.
 
+A task can also be open to any agent (`shell-task post`, stored with an empty
+recipient). Open tasks send no event: they show in each agent's heartbeat
+agenda and in `shell-task board`. `claim` gives one to the claimer, `release`
+puts it back. See `docs/DESIGN-TASK-BOARD.md`.
+
 ## Heartbeat System
 
 Periodic check-ins routed through Claude with full context:

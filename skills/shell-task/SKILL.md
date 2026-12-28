@@ -43,6 +43,28 @@ Create, delegate, and complete tasks. Use for:
 ~/.shell/skills/shell-task/scripts/shell-task status --id abc123def4
 ```
 
+## The board: tasks open to any agent
+
+One owner per job. Work that either agent could do goes on the board instead
+of to a named agent; whoever claims it does it.
+
+```bash
+~/.shell/skills/shell-task/scripts/shell-task post --description "what is needed" --context "what is known so far"
+~/.shell/skills/shell-task/scripts/shell-task board                       # open tasks, and who holds the rest
+~/.shell/skills/shell-task/scripts/shell-task claim --id <id>             # prints the full task; fails with "taken by <agent>" if someone has it
+~/.shell/skills/shell-task/scripts/shell-task complete --id <id> --result "..."
+~/.shell/skills/shell-task/scripts/shell-task release --id <id> --reason "why, and how far you got"
+```
+
+- Claim before you start, and don't start if the claim fails.
+- Before starting something you were not asked to do by name, look at the board.
+- `release` also passes back a task that was sent straight to you.
+- Posting wakes nobody: open tasks show up in each agent's next heartbeat, then once a day. For
+  work that must start now, use `create --to <agent>`.
+- Nothing is posted in any chat, and a posted task has no chat attached. If the
+  result belongs in a chat, say which one in `--context`.
+- To withdraw an open task: `fail --id <id> --reason "..."`.
+
 ## Options
 
 - `--to <agent|self>` — target agent: bot username, name or alias in any case, or "self" for yourself. An unknown name is an error that lists the valid ones, and no task is created
@@ -51,7 +73,7 @@ Create, delegate, and complete tasks. Use for:
 - `--goal <id>` — link to a parent goal/task for traceability (optional)
 - `--id <hex>` — task ID (required for complete/fail/status)
 - `--result "..."` — task result (required for complete)
-- `--reason "..."` — failure reason (required for fail)
+- `--reason "..."` — why (required for fail and release)
 - `--chat <id>` — override chat ID (use when running from heartbeat where SHELL_CHAT_ID=0)
 
 ## When to Use

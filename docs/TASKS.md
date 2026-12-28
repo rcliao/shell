@@ -638,7 +638,9 @@ The reasoning is preserved because it is the kind of thing that gets rebuilt: a
 self-assigned task queue is an obvious idea, and the obvious next move on
 finding it unused is to promote it harder. That was tried three times.
 
-**Step 5 — a2a and delegation.** The last trigger type. The old shared task
+**Step 5 — a2a and delegation.** Not planned as of 2026-12-27: the shared store is in
+use again and now holds the task board (`docs/DESIGN-TASK-BOARD.md`). The
+original plan: the old shared task
 store is retired: its rows migrate in as tasks with `source='a2a'`,
 `~/.shell/shared/tasks.db` is archived, and `internal/transcript/taskstore.go`
 plus the `shell-task` skill are removed. The 60-minute TTL defect dies with it.

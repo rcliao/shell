@@ -16,6 +16,7 @@ import (
 
 	"github.com/rcliao/shell/internal/event"
 	"github.com/rcliao/shell/internal/store"
+	"github.com/rcliao/shell/internal/transcript"
 )
 
 // The heartbeat agenda (docs/DESIGN-HEARTBEAT-AGENDA-EVENTS.md). A heartbeat
@@ -38,7 +39,7 @@ type Agenda struct {
 	Items     []AgendaItem
 	watermark int64    // highest message id counted in this agenda
 	eventIDs  []int64  // events shown in this agenda
-	dueKeys   []string // deadlines and idle-project nudges shown (repeat at most every agendaDueRepeat)
+	dueKeys   []string // deadlines, idle-project nudges and open tasks shown (repeat at most every agendaDueRepeat, agendaBoardRepeat)
 }
 
 // Empty: nothing needs the agent — the beat can be skipped.
@@ -194,6 +195,9 @@ func (b *Bridge) HeartbeatAgenda(ctx context.Context) Agenda {
 		if pending, err := b.taskStore.PendingTasksFor(b.agentBotUsername); err == nil && len(pending) > 0 {
 			a.Items = append(a.Items, AgendaItem{"task", fmt.Sprintf("%d delegated task(s) pending for you", len(pending))})
 		}
+		if open, _, err := b.taskStore.Board(); err == nil {
+			a.Items, a.dueKeys = b.openTaskItem(now, open, a.Items, a.dueKeys)
+		}
 	}
 
 	// 6. External events.
@@ -226,6 +230,32 @@ func (b *Bridge) HeartbeatAgenda(ctx context.Context) Agenda {
 		}
 	}
 	return a
+}
+
+// openTaskItem adds one line for the open tasks on the board, when at least one
+// of them was not shown within agendaBoardRepeat. A task nobody can take yet
+// would otherwise cost every agent a turn on every beat. A task put back on the
+// board after it was shown counts as new.
+func (b *Bridge) openTaskItem(now time.Time, open []transcript.Task, items []AgendaItem, keys []string) ([]AgendaItem, []string) {
+	var due []transcript.Task
+	for _, t := range open {
+		key := "agenda_board:" + t.ID
+		if v, ok, err := b.store.GetKV(key); err == nil && ok {
+			// The stamp has one-second resolution.
+			if shown, perr := time.Parse(time.RFC3339, v); perr == nil && now.Sub(shown) < agendaBoardRepeat &&
+				!t.UpdatedAt.Truncate(time.Second).After(shown) {
+				continue
+			}
+		}
+		due = append(due, t)
+		keys = append(keys, key)
+	}
+	if len(due) == 0 {
+		return items, keys
+	}
+	return append(items, AgendaItem{"task", fmt.Sprintf(
+		"%d open task(s) on the board, for any agent (shell-task board; claim one before you start it). New or not shown for a day: %d, the oldest: %s",
+		len(open), len(due), clipRunes(due[0].Description, 120))}), keys
 }
 
 // CommitAgenda records that a beat handled its agenda: the conversation
@@ -305,9 +335,10 @@ func (b *Bridge) HeartbeatSkipped(ctx context.Context, chatID int64) {
 }
 
 const (
-	agendaDueWindow = 7 * 24 * time.Hour  // surface deadlines this close
-	agendaDueRepeat = 3 * 24 * time.Hour  // at most this often per item
-	agendaDueStale  = 30 * 24 * time.Hour // long-overdue items are the doc's problem, not the agenda's
+	agendaDueWindow   = 7 * 24 * time.Hour  // surface deadlines this close
+	agendaDueRepeat   = 3 * 24 * time.Hour  // at most this often per item
+	agendaBoardRepeat = 24 * time.Hour      // open tasks on the board, per task
+	agendaDueStale    = 30 * 24 * time.Hour // long-overdue items are the doc's problem, not the agenda's
 )
 
 var dueTag = regexp.MustCompile(`[(（]\s*by\s+(\d{4}-\d{2}-\d{2})\s*[)）]`)

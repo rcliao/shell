@@ -10,6 +10,7 @@ import (
 
 	"github.com/rcliao/shell/internal/process"
 	"github.com/rcliao/shell/internal/store"
+	"github.com/rcliao/shell/internal/transcript"
 )
 
 func TestHeartbeatAgenda(t *testing.T) {
@@ -246,5 +247,64 @@ func TestAgendaIdleProjectNudge(t *testing.T) {
 	st3.CreateProject(store.Project{Slug: "garden", Title: "Garden", ChatID: chat, MessageThreadID: thread, DocPath: "projects/garden/doc.md"})
 	if got := projectItems((&Bridge{store: st3, workspaceDir: ws, agentName: "me"}).HeartbeatAgenda(context.Background())); len(got) != 0 {
 		t.Fatalf("non-owner nudged a shared doc: %v", got)
+	}
+}
+
+func TestAgendaOpenTasks(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "shell.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.CloseTaskStore()
+	b := &Bridge{store: st, taskStore: ts, agentBotUsername: "beta_bot"}
+	id, err := ts.PostTask(transcript.Task{FromAgent: "alpha_bot", Description: "check the backups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "1 open task(s) on the board") || !strings.Contains(r, "check the backups") {
+		t.Errorf("agenda %q does not show the open task", r)
+	}
+	// Shown once, then once a day; a task posted since, or put back, is news.
+	next := func(want bool, when string) {
+		t.Helper()
+		a := b.HeartbeatAgenda(context.Background())
+		if a.Empty() == want {
+			t.Errorf("%s: agenda %+v, want an item: %v", when, a.Items, want)
+		}
+		b.CommitAgenda(a)
+	}
+	next(true, "not committed yet")
+	next(false, "shown just now")
+	st.SetKV("agenda_board:"+id, time.Now().Add(-25*time.Hour).UTC().Format(time.RFC3339))
+	next(true, "shown a day ago")
+	id2, err := ts.PostTask(transcript.Task{FromAgent: "alpha_bot", Description: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "2 open task(s)") || !strings.Contains(r, "the oldest: second") {
+		t.Errorf("agenda %q does not name the new task", r)
+	}
+	next(true, "a new task")
+	st.SetKV("agenda_board:"+id, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+	if err := ts.ClaimTask(id, "alpha_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.ReleaseTask(id, "alpha_bot", "stuck"); err != nil {
+		t.Fatal(err)
+	}
+	next(true, "put back on the board")
+	if err := ts.FailTask(id2, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.ClaimTask(id, "alpha_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if a := b.HeartbeatAgenda(context.Background()); !a.Empty() {
+		t.Errorf("a task another agent claimed is on the agenda: %+v", a.Items)
 	}
 }
