@@ -32,6 +32,17 @@ database_id = "from: npx wrangler d1 create apps-host"
 binding = "FILES"
 id = "from: npx wrangler kv namespace create apps-host-files"
 
+# Rooms (`_shell/room/<id>`): live messages between the people on a page.
+# Works on the Workers Free plan. Without these two blocks the rest of the host
+# works and rooms answer 503.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "rooms-1"
+new_sqlite_classes = ["Room"]
+
 # One secret, set with `npx wrangler secret put ADMIN_TOKENS --config …`:
 # a JSON object of agent name → that agent's token (24 characters or more),
 #   {"one": "…", "two": "…"}

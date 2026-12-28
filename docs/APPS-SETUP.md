@@ -101,13 +101,28 @@ curl -s -o /dev/null -w '%{http_code}\n' https://apps.example.com/one/anything/ 
 
 Then ask an agent to deploy a page and open its link on a phone.
 
+## Adding rooms to a host that is already running
+
+Rooms (`_shell/room/<id>`, live messages between people on a page) need a
+Durable Object. Copy the `[[durable_objects.bindings]]` and `[[migrations]]`
+blocks from `cloud/apps-host/wrangler.example.toml` into
+`~/.shell/app-host/wrangler.toml`, check that `main` points at a checkout that
+has them, and deploy again:
+
+```bash
+npx wrangler deploy --config ~/.shell/app-host/wrangler.toml
+```
+
+Published apps, their data and the login are not touched. Until this is done,
+rooms answer 503 and everything else works.
+
 ## Trying an app without Cloudflare
 
 ```bash
 ADMIN_TOKENS='{"one":"0123456789abcdef0123456789abcdef"}' node cloud/apps-host/test/serve.mjs 8787
 ```
 
-runs the same host code on this machine with no login: open
+runs the same host code on this machine with no login (and no rooms): open
 `http://127.0.0.1:8787/one/<app>/?as=one@example.com`. Point a test agent at
 it with `"admin_url": "http://127.0.0.1:8787"`. Never expose that port.
 

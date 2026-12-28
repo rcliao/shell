@@ -3,7 +3,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { handle, resetKeyCache } from "../src/worker.js";
+import { handle, resetKeyCache, Room } from "../src/worker.js";
 import { fakeD1, fakeKV, testLogin } from "./fakes.mjs";
 
 const login = testLogin();
@@ -274,4 +274,64 @@ test("admin side: files, listing and removal", async () => {
   assert.equal((await adm("GET", "/events")).data.events.length, 0);
   await adm("PUT", "/apps/hello", {});
   assert.equal((await adm("GET", "/apps/hello/data")).data.items.length, 0, "a new app of the same name does not inherit data");
+});
+
+const WS = { Upgrade: "websocket", Origin: H };
+
+test("rooms: only for a logged-in viewer, from the host's own pages", async () => {
+  await setup({ viewers: ["one"] });
+  const path = "/one/hello/_shell/room/abcd1234";
+  assert.equal((await call("GET", path, { ...as("one@example.com"), ...WS })).status, 503, "not set up: the rest still works");
+  const seen = [];
+  env.ROOMS = { idFromName: (n) => n, get: (id) => ({ fetch: async (r) => { seen.push([id, r.url]); return new Response("in"); } }) };
+
+  assert.equal((await call("GET", path, WS)).status, 401);
+  assert.equal((await call("GET", path, { ...as("two@example.com"), ...WS })).status, 403, "not a viewer");
+  assert.equal((await call("GET", path, { ...as("one@example.com"), ...WS, Origin: "https://evil.example.com" })).status, 403);
+  assert.equal((await call("GET", path, { ...as("one@example.com"), Upgrade: "websocket" })).status, 403, "no Origin");
+  assert.equal((await call("GET", path, { ...as("one@example.com"), Upgrade: "websocket", "Sec-Fetch-Site": "same-origin" })).status, 403, "Origin decides");
+  assert.equal((await call("GET", path, as("one@example.com"))).status, 426);
+  assert.equal((await call("GET", "/one/hello/_shell/room/short", { ...as("one@example.com"), ...WS })).status, 400);
+  assert.equal((await call("GET", "/one/hello/_shell/room/abcd1234/x", { ...as("one@example.com"), ...WS })).status, 400);
+  assert.deepEqual(seen, []);
+
+  assert.equal((await call("GET", path + "?max=2&by=two", { ...as("one@example.com"), ...WS })).text, "in");
+  await call("GET", path + "?max=99", { ...as("one@example.com"), ...WS });
+  assert.deepEqual(seen, [["one/hello/abcd1234", "https://room/?by=one&max=2"], ["one/hello/abcd1234", "https://room/?by=one&max=8"]]);
+});
+
+test("rooms: messages reach the others, and the host says who is there", () => {
+  const all = [];
+  const r = new Room({ acceptWebSocket: (w) => all.push(w), getWebSockets: () => all });
+  const sock = () => ({ readyState: 1, got: [], send(t) { this.got.push(t); }, close(c) { if (this.readyState === 1) { this.code = c; this.readyState = 3; } },
+    serializeAttachment(a) { this.a = structuredClone(a); }, deserializeAttachment() { return this.a ?? null; } });
+  const take = (w) => w.got.splice(0).map((t) => JSON.parse(t));
+  const [a, b, c] = [sock(), sock(), sock()];
+  r.enter(a, "one", 2);
+  r.enter(b, "two", 2);
+  assert.deepEqual(take(a).map((m) => m._room.people), [["one"], ["one", "two"]]);
+  assert.deepEqual(take(b), [{ _room: { event: "join", by: "two", people: ["one", "two"] } }]);
+
+  r.enter(c, "three", 2);
+  assert.equal(c.code, 4001);
+  r.webSocketMessage(c, '{"x":1}');
+  r.webSocketClose(c);
+  assert.deepEqual([a.got, b.got, c.got], [[], [], []], "a refused connection says and hears nothing");
+
+  r.webSocketMessage(a, '{"x":1}');
+  assert.deepEqual([take(a), take(b)], [[], [{ x: 1 }]]);
+  r.webSocketMessage(a, '{"_room":{"event":"leave"}}');
+  assert.deepEqual(take(b), [], "a page cannot speak as the host");
+
+  b.readyState = 2;
+  r.webSocketClose(b);
+  r.webSocketError(b);
+  assert.deepEqual(take(a), [{ _room: { event: "leave", by: "two", people: ["one"] } }], "told once");
+
+  r.webSocketMessage(a, "x".repeat(16 * 1024 + 1));
+  assert.equal(a.code, 1009);
+  const d = sock();
+  r.enter(d, "one", 2);
+  for (let i = 0; i < 201; i++) r.webSocketMessage(d, "{}");
+  assert.equal(d.code, 1008);
 });

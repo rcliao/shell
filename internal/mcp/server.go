@@ -111,6 +111,8 @@ calls, with relative URLs (the app lives under /<agent>/<name>/):
   GET/PUT/DELETE _shell/data/<key>      shared JSON storage; PUT body is the JSON value
   GET  _shell/data?prefix=<p>           list stored items
   POST _shell/event {"kind","text"}     tell you something happened
+  WebSocket _shell/room/<id>?max=2      live messages to the others in the room
+                                        (games, cursors); nothing is stored
 Send Content-Type: application/json on PUT and POST. After events you get one
 "[App … events …]" turn in the chat that deployed the app, batched over a
 couple of minutes. You can read and write the same storage with
