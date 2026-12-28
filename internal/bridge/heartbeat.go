@@ -92,11 +92,8 @@ func (b *Bridge) enrichHeartbeatPrompt(ctx context.Context, chatID int64, msg st
 				if t.Overdue(time.Now()) {
 					src += ", overdue"
 				}
-				id := t.ID
-				if len(id) > 12 {
-					id = id[:12]
-				}
-				sb.WriteString(fmt.Sprintf("- Task %s (%s): %s\n", id, src, t.Description))
+				// Whole ids here and below: complete, fail and claim match exactly.
+				sb.WriteString(fmt.Sprintf("- Task %s (%s): %s\n", t.ID, src, t.Description))
 			}
 			sb.WriteString("[End delegated tasks]\n\n")
 		}
@@ -126,11 +123,7 @@ func (b *Bridge) enrichHeartbeatPrompt(ctx context.Context, chatID int64, msg st
 					if len(result) > 100 {
 						result = result[:100] + "..."
 					}
-					rid := t.ID
-					if len(rid) > 12 {
-						rid = rid[:12]
-					}
-					sb.WriteString(fmt.Sprintf("- %s %s (%s): %s → %s\n", icon, rid, arrow, t.Description, result))
+					sb.WriteString(fmt.Sprintf("- %s %s (%s): %s → %s\n", icon, t.ID, arrow, t.Description, result))
 				}
 			}
 			if hasActivity {

@@ -180,9 +180,11 @@ func TestTaskScriptKeepsText(t *testing.T) {
 	}
 
 	// A task past its TTL is marked on the board and in the list, and stays.
-	if out, err := run("create", "--to", "self", "--description", "slow job", "--ttl", "30"); err != nil {
+	out, err = run("create", "--to", "self", "--description", "slow job", "--ttl", "30")
+	if err != nil {
 		t.Fatalf("create: %v: %s", err, out)
 	}
+	slow := strings.TrimSpace(strings.TrimPrefix(out, "Task created: "))
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +195,7 @@ func TestTaskScriptKeepsText(t *testing.T) {
 	}
 	for args, want := range map[string]string{
 		"board": "(waiting for alpha_bot for 45m, overdue, from alpha_bot): slow job",
-		"list":  "(self, overdue): slow job",
+		"list":  "- " + slow + " (self, overdue): slow job", // the whole id: complete and fail need it
 	} {
 		if out, err := run(args); err != nil || !strings.Contains(out, want) {
 			t.Errorf("%s: %v: %s; want %q", args, err, out, want)
