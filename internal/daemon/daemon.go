@@ -1130,13 +1130,8 @@ func New(cfg config.Config) (*Daemon, error) {
 		if taskStore != nil {
 			botUser := cfg.Agent.BotUsername
 			sched.SetTaskPoll(
-				// Poll: consume events and expire overdue tasks.
+				// Poll: consume events.
 				func() []string {
-					if n, err := taskStore.ExpireOverdueTasks(); err != nil {
-						slog.Warn("scheduler: task TTL check failed", "error", err)
-					} else if n > 0 {
-						slog.Info("scheduler: expired overdue tasks", "count", n)
-					}
 					events, err := taskStore.ConsumeEvents(botUser)
 					if err != nil {
 						slog.Error("scheduler: failed to consume events", "error", err)

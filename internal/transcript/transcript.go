@@ -45,7 +45,7 @@ type Task struct {
 	Status         string // pending, working, completed, failed, canceled
 	Result         string
 	TelegramMsgID  int    // for editable status messages
-	TTLMinutes     int    // auto-fail after this many minutes (default 60)
+	TTLMinutes     int    // shown as overdue after this many minutes (default 60)
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	CompletedAt    *time.Time

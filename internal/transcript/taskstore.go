@@ -5,7 +5,6 @@
 package transcript
 
 import (
-	"strconv"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -119,7 +118,7 @@ func (s *TaskStore) insertTask(t Task) (Task, error) {
 	if t.ID == "" {
 		t.ID = generateID()
 	}
-	now := time.Now()
+	now := taskTime(time.Now())
 	if t.TTLMinutes <= 0 {
 		t.TTLMinutes = 60
 	}
@@ -135,7 +134,7 @@ func (s *TaskStore) insertTask(t Task) (Task, error) {
 // CompleteTask marks a task completed with a result and publishes events. An
 // open task has to be claimed first, so it is always clear who did the work.
 func (s *TaskStore) CompleteTask(taskID, result string) error {
-	now := time.Now()
+	now := taskTime(time.Now())
 	res, err := s.db.Exec(`
 		UPDATE tasks SET status = ?, result = ?, updated_at = ?, completed_at = ?
 		WHERE id = ? AND status IN (?, ?) AND to_agent != ''`,
@@ -168,7 +167,7 @@ func (s *TaskStore) CompleteTask(taskID, result string) error {
 
 // FailTask marks a task as failed and notifies the originator.
 func (s *TaskStore) FailTask(taskID, reason string) error {
-	now := time.Now()
+	now := taskTime(time.Now())
 	res, err := s.db.Exec(`
 		UPDATE tasks SET status = ?, result = ?, updated_at = ?, completed_at = ?
 		WHERE id = ? AND status IN (?, ?)`,
@@ -196,8 +195,8 @@ func (s *TaskStore) FailTask(taskID, reason string) error {
 
 // UpdateTaskStatus updates status (e.g., to "working").
 func (s *TaskStore) UpdateTaskStatus(taskID, status string) error {
-	_, err := s.db.Exec(`UPDATE tasks SET status = ?, updated_at = datetime('now') WHERE id = ?`,
-		status, taskID)
+	_, err := s.db.Exec(`UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?`,
+		status, taskTime(time.Now()), taskID)
 	return err
 }
 
@@ -223,7 +222,7 @@ func (s *TaskStore) PendingTasksFor(agentUsername string) ([]Task, error) {
 		       status, result, telegram_msg_id, ttl_minutes, created_at, updated_at, completed_at
 		FROM tasks
 		WHERE LOWER(to_agent) = LOWER(?) AND status IN (?, ?)
-		ORDER BY created_at ASC`,
+		ORDER BY rowid ASC`,
 		agentUsername, TaskPending, TaskWorking)
 	if err != nil {
 		return nil, err
@@ -237,8 +236,8 @@ const recentTasksWindow = 200
 
 // RecentTasks returns the tasks that changed last (any status), oldest change
 // first, so a task that waited on the board shows up when it is finished. The
-// sort is done here because updated_at is stored in more than one text format,
-// which SQLite can't put in order.
+// sort is done here because old rows hold updated_at in a text format that
+// SQLite can't put in order.
 func (s *TaskStore) RecentTasks(limit int) ([]Task, error) {
 	rows, err := s.db.Query(`
 		SELECT id, chat_id, goal_id, from_agent, to_agent, description, context,
@@ -259,34 +258,20 @@ func (s *TaskStore) RecentTasks(limit int) ([]Task, error) {
 	return tasks[max(0, len(tasks)-limit):], nil
 }
 
-// ExpireOverdueTasks fails tasks that have exceeded their TTL and publishes events.
-func (s *TaskStore) ExpireOverdueTasks() (int, error) {
-	rows, err := s.db.Query(`
-		SELECT id, chat_id, goal_id, from_agent, to_agent, description, context,
-		       status, result, telegram_msg_id, ttl_minutes, created_at, updated_at, completed_at
-		FROM tasks
-		WHERE status IN (?, ?) AND to_agent != ''
-		  AND datetime(created_at, '+' || ttl_minutes || ' minutes') < datetime('now')`,
-		TaskPending, TaskWorking)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-
-	expired, err := scanTasks(rows)
-	if err != nil {
-		return 0, err
-	}
-
-	for _, t := range expired {
-		s.FailTask(t.ID, "TTL expired ("+strconv.Itoa(t.TTLMinutes)+"min) — tasks are for active work; use shell-schedule for real waits")
-		// Make the auto-fail visible to the creator (the old comment claimed
-		// events were published; they were not — expiries were near-silent,
-		// which cost two watcher rounds on 7/15).
-		s.PublishEvent(t.FromAgent, "task_expired", t.ID+": "+t.Description)
-	}
-	return len(expired), nil
+// Overdue reports whether an agent has had an unfinished task for longer than
+// its TTL, counted from its last change (sent, or claimed). It is a mark for
+// people and agents to read: nothing fails a task because of its age. A task
+// open to anyone is never overdue. The check is made here and not in SQL
+// because old rows hold times SQLite can't read.
+func (t Task) Overdue(now time.Time) bool {
+	return t.ToAgent != "" && (t.Status == TaskPending || t.Status == TaskWorking) &&
+		now.Sub(t.UpdatedAt) > time.Duration(t.TTLMinutes)*time.Minute
 }
+
+// taskTime is how the store writes a time: UTC, in a format SQLite's date
+// functions read. A time.Time given to the driver is stored as Go prints it,
+// with a zone name and a monotonic suffix, which they can't.
+func taskTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000") }
 
 // --- Events (internal message bus) ---
 
@@ -300,7 +285,7 @@ func (s *TaskStore) PublishEvent(target, eventType, payload string) error {
 
 // ConsumeEvents returns and marks consumed all pending events for this agent.
 func (s *TaskStore) ConsumeEvents(agentUsername string) ([]Event, error) {
-	now := time.Now()
+	now := taskTime(time.Now())
 	rows, err := s.db.Query(`
 		SELECT id, target, event_type, payload, created_at
 		FROM events
@@ -358,6 +343,9 @@ func FormatPendingTasksForAgent(tasks []Task) string {
 			line += fmt.Sprintf(" (from %s)", t.FromAgent)
 		} else {
 			line += " (self-task)"
+		}
+		if t.Overdue(time.Now()) {
+			line += " [overdue]"
 		}
 		line += fmt.Sprintf(": %s", truncate(t.Description, 200))
 		if t.Context != "" {

@@ -37,7 +37,7 @@ func (s *TaskStore) ClaimTask(taskID, agent string) error {
 			to_agent = CASE WHEN to_agent = '' THEN ? ELSE to_agent END,
 			updated_at = CASE WHEN status = ? AND to_agent != '' THEN updated_at ELSE ? END
 		WHERE id = ? AND status IN (?, ?) AND (to_agent = '' OR LOWER(to_agent) = LOWER(?))`,
-		TaskWorking, agent, TaskWorking, time.Now(), taskID, TaskPending, TaskWorking, agent)
+		TaskWorking, agent, TaskWorking, taskTime(time.Now()), taskID, TaskPending, TaskWorking, agent)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (s *TaskStore) ReleaseTask(taskID, agent, reason string) error {
 		UPDATE tasks SET to_agent = '', status = ?, updated_at = ?,
 			context = CASE WHEN context = '' THEN ? ELSE context || char(10) || ? END
 		WHERE id = ? AND status IN (?, ?) AND LOWER(to_agent) = LOWER(?)`,
-		TaskPending, time.Now(), note, note, taskID, TaskPending, TaskWorking, agent)
+		TaskPending, taskTime(time.Now()), note, note, taskID, TaskPending, TaskWorking, agent)
 	if err != nil {
 		return err
 	}
