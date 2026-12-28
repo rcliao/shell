@@ -85,6 +85,7 @@ type Server struct {
 	places             Places
 	sharedRoot         string
 	agentName          string
+	opsThreads         map[int64]int64
 
 	// resumeTurn gives the agent a turn in a chat; nil disables
 	// notify_on_exit. pmStopped holds names the agent stopped itself, so
@@ -157,6 +158,9 @@ type Config struct {
 	// Empty SharedRoot keeps every doc per agent.
 	SharedRoot string
 	AgentName  string
+	// OpsThreads maps a chat to the thread its task notices go to
+	// (agent.ops_threads). A chat not listed gets them in its main thread.
+	OpsThreads map[int64]int64
 }
 
 // handleContext serves the live system-prompt manifest (GET /context?chat_id=N&full=1).
@@ -212,6 +216,7 @@ func New(cfg Config) *Server {
 		places:             cfg.Places,
 		sharedRoot:         cfg.SharedRoot,
 		agentName:          cfg.AgentName,
+		opsThreads:         cfg.OpsThreads,
 		ownerChatID:        cfg.OwnerChatID,
 		stewardInThreads:   cfg.StewardInThreads,
 		stewardAuto:        cfg.StewardAuto,
@@ -801,6 +806,14 @@ type TaskRequest struct {
 	TTLMinutes  int    `json:"ttl_minutes"` // shown as overdue after this long (create, post; default 60)
 }
 
+// notifyTask posts a line about a task between agents to the chat's ops thread,
+// or to its main thread when it has none.
+func (s *Server) notifyTask(chatID int64, msg string) {
+	if err := s.notify(chatID, s.opsThreads[chatID], msg); err != nil {
+		slog.Warn("rpc: task notice not sent", "chat_id", chatID, "thread_id", s.opsThreads[chatID], "error", err)
+	}
+}
+
 func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 	var req TaskRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -831,7 +844,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 			if len(preview) > 80 {
 				preview = preview[:80] + "..."
 			}
-			s.notify(t.ChatID, 0, fmt.Sprintf("✅ %s completed task %s: %s", s.botUsername, req.TaskID[:8], preview))
+			s.notifyTask(t.ChatID, fmt.Sprintf("✅ %s completed task %s: %s", s.botUsername, req.TaskID[:8], preview))
 		}
 		writeJSON(w, map[string]any{"ok": true, "task_id": req.TaskID})
 
@@ -874,7 +887,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 			if len(desc) > 80 {
 				desc = desc[:80] + "..."
 			}
-			s.notify(req.ChatID, 0, fmt.Sprintf("📋 %s → @%s: %s", fromAgent, toAgent, desc))
+			s.notifyTask(req.ChatID, fmt.Sprintf("📋 %s → @%s: %s", fromAgent, toAgent, desc))
 		}
 		writeJSON(w, map[string]any{"ok": true, "task_id": taskID})
 
@@ -898,7 +911,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.Info("rpc: failed task", "task_id", req.TaskID, "by", s.botUsername, "reason", reason)
 		if t, err := s.taskStore.GetTask(req.TaskID); err == nil && t != nil && t.FromAgent != t.ToAgent && s.notify != nil && t.ChatID != 0 {
-			s.notify(t.ChatID, 0, fmt.Sprintf("❌ Task %s failed: %s", req.TaskID[:8], reason))
+			s.notifyTask(t.ChatID, fmt.Sprintf("❌ Task %s failed: %s", req.TaskID[:8], reason))
 		}
 		writeJSON(w, map[string]any{"ok": true, "task_id": req.TaskID})
 

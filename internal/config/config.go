@@ -212,6 +212,10 @@ type AgentIdentity struct {
 	// A2AGateOff turns off the decision-model check on A2A hand-offs, so
 	// every reply that addresses the peer hands off again (the old rule).
 	A2AGateOff bool `json:"a2a_gate_off"`
+	// OpsThreads maps a chat to the thread that takes its operational notices
+	// (a task given to a peer, done or failed). A chat not listed gets them in
+	// its main thread.
+	OpsThreads map[int64]int64 `json:"ops_threads"`
 }
 
 // PeerAgent describes a peer agent for multi-agent discovery.

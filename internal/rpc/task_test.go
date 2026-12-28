@@ -251,3 +251,39 @@ func TestTaskBoardActions(t *testing.T) {
 		t.Errorf("complete: %d %v", code, out)
 	}
 }
+
+// Notices about tasks between agents go to the chat's ops thread, and to the
+// main thread of a chat that has none.
+func TestTaskNoticesGoToOpsThread(t *testing.T) {
+	const opsChat, plainChat, opsThread = int64(-100), int64(-200), int64(1500000000000000001)
+	for chat, want := range map[int64]int64{opsChat: opsThread, plainChat: 0} {
+		s, _ := newTaskServer(t)
+		var cfg config.Config
+		if err := json.Unmarshal([]byte(`{"agent":{"ops_threads":{"-100":1500000000000000001}}}`), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		s.opsThreads = cfg.Agent.OpsThreads
+		var got []int64
+		s.notify = func(chatID, threadID int64, _ string) error {
+			if chatID != chat {
+				t.Errorf("notice sent to chat %d, want %d", chatID, chat)
+			}
+			got = append(got, threadID)
+			return nil
+		}
+		for _, end := range []string{"complete", "fail"} {
+			_, out := postTask(t, s, map[string]any{"action": "create", "to": "beta", "description": "d", "chat_id": chat})
+			if code, out := postTask(t, s, map[string]any{"action": end, "task_id": out["task_id"], "result": "r"}); code != http.StatusOK {
+				t.Fatalf("%s: %d %v", end, code, out)
+			}
+		}
+		if len(got) != 4 {
+			t.Fatalf("chat %d: %d notices, want 4", chat, len(got))
+		}
+		for _, th := range got {
+			if th != want {
+				t.Errorf("chat %d: notice in thread %d, want %d", chat, th, want)
+			}
+		}
+	}
+}

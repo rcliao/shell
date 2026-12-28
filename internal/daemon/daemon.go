@@ -954,6 +954,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		Places:             places,
 		SharedRoot:         sharedRootFor(cfg),
 		AgentName:          cfg.Agent.Name,
+		OpsThreads:         cfg.Agent.OpsThreads,
 		OwnerChatID:        cfg.Agent.OwnerChatID,
 		StewardInThreads:   cfg.Scheduler.ProjectSteward == bridge.StewardInThreads,
 		StewardAuto:        cfg.Scheduler.StewardAuto,

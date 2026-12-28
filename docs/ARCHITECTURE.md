@@ -838,6 +838,11 @@ recipient's daemon polls events by its own bot username and starts a turn. A
 name that matches no known agent gets a 400 listing the valid ones and stores
 nothing, because no daemon would ever pick that event up.
 
+Giving a task to a peer, completing it and failing it each post one line to the
+task's chat. `agent.ops_threads` (chat id to thread id, in each agent's own
+config) sends those lines to that chat's operations thread; a chat not listed
+gets them in its main thread.
+
 A task can also be open to any agent (`shell-task post`, stored with an empty
 recipient). Open tasks send no event: they show in each agent's heartbeat
 agenda and in `shell-task board`. `claim` gives one to the claimer, `release`
