@@ -51,7 +51,7 @@ of to a named agent; whoever claims it does it.
 ```bash
 ~/.shell/skills/shell-task/scripts/shell-task post --description "what is needed" --context "what is known so far"
 ~/.shell/skills/shell-task/scripts/shell-task board                       # open tasks, and who holds the rest
-~/.shell/skills/shell-task/scripts/shell-task claim --id <id>             # fails with "taken by <agent>" if someone has it
+~/.shell/skills/shell-task/scripts/shell-task claim --id <id>             # prints the full task; fails with "taken by <agent>" if someone has it
 ~/.shell/skills/shell-task/scripts/shell-task complete --id <id> --result "..."
 ~/.shell/skills/shell-task/scripts/shell-task release --id <id> --reason "why, and how far you got"
 ```
@@ -59,7 +59,7 @@ of to a named agent; whoever claims it does it.
 - Claim before you start, and don't start if the claim fails.
 - Before starting something you were not asked to do by name, look at the board.
 - `release` also passes back a task that was sent straight to you.
-- Posting wakes nobody: open tasks show up in each agent's next heartbeat. For
+- Posting wakes nobody: open tasks show up in each agent's next heartbeat, then once a day. For
   work that must start now, use `create --to <agent>`.
 - Nothing is posted in any chat, and a posted task has no chat attached. If the
   result belongs in a chat, say which one in `--context`.

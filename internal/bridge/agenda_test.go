@@ -269,6 +269,38 @@ func TestAgendaOpenTasks(t *testing.T) {
 	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "1 open task(s) on the board") || !strings.Contains(r, "check the backups") {
 		t.Errorf("agenda %q does not show the open task", r)
 	}
+	// Shown once, then once a day; a task posted since, or put back, is news.
+	next := func(want bool, when string) {
+		t.Helper()
+		a := b.HeartbeatAgenda(context.Background())
+		if a.Empty() == want {
+			t.Errorf("%s: agenda %+v, want an item: %v", when, a.Items, want)
+		}
+		b.CommitAgenda(a)
+	}
+	next(true, "not committed yet")
+	next(false, "shown just now")
+	st.SetKV("agenda_board:"+id, time.Now().Add(-25*time.Hour).UTC().Format(time.RFC3339))
+	next(true, "shown a day ago")
+	id2, err := ts.PostTask(transcript.Task{FromAgent: "alpha_bot", Description: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := b.HeartbeatAgenda(context.Background()).Render(); !strings.Contains(r, "2 open task(s)") || !strings.Contains(r, "the oldest: second") {
+		t.Errorf("agenda %q does not name the new task", r)
+	}
+	next(true, "a new task")
+	st.SetKV("agenda_board:"+id, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+	if err := ts.ClaimTask(id, "alpha_bot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.ReleaseTask(id, "alpha_bot", "stuck"); err != nil {
+		t.Fatal(err)
+	}
+	next(true, "put back on the board")
+	if err := ts.FailTask(id2, "not needed"); err != nil {
+		t.Fatal(err)
+	}
 	if err := ts.ClaimTask(id, "alpha_bot"); err != nil {
 		t.Fatal(err)
 	}

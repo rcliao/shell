@@ -149,7 +149,7 @@ func TestTaskScriptKeepsText(t *testing.T) {
 		}
 	}
 
-	out, err := run("post", "--description", "it's open")
+	out, err := run("post", "--description", "it's open", "--context", "result goes to the ops chat")
 	if err != nil {
 		t.Fatalf("post: %v: %s", err, out)
 	}
@@ -158,9 +158,9 @@ func TestTaskScriptKeepsText(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"board"}, "Open: 1\n- " + id + " (from alpha_bot): it's open\nBeing worked on: 0"},
-		{[]string{"claim", "--id", id}, "is yours"},
-		{[]string{"board"}, "Open: 0\nBeing worked on: 1\n- " + id + " (held by alpha_bot for 0m, from alpha_bot): it's open"},
+		{[]string{"board"}, "Open: 1\n- " + id + " (from alpha_bot): it's open\nTaken: 0"},
+		{[]string{"claim", "--id", id}, "is yours (from alpha_bot).\nDescription: it's open\nContext: result goes to the ops chat"},
+		{[]string{"board"}, "Open: 0\nTaken: 1\n- " + id + " (held by alpha_bot for 0m, from alpha_bot): it's open"},
 		{[]string{"release", "--id", id, "--reason", "can't"}, "back on the board"},
 		{[]string{"status", "--id", id}, "To: anyone"},
 	} {
@@ -196,8 +196,8 @@ func TestTaskBoardActions(t *testing.T) {
 	if id == "" {
 		t.Fatalf("post returned %v", out)
 	}
-	if code, out := postTask(t, beta, map[string]any{"action": "claim", "task_id": id}); code != http.StatusOK {
-		t.Fatalf("claim: %d %v", code, out)
+	if code, out := postTask(t, beta, map[string]any{"action": "claim", "task_id": id}); code != http.StatusOK || out["description"] != "open job" {
+		t.Fatalf("claim: %d %v, want the task", code, out)
 	}
 	code, out := postTask(t, alpha, map[string]any{"action": "claim", "task_id": id})
 	if msg, _ := out["error"].(string); code != http.StatusConflict || !strings.Contains(msg, "taken by beta_bot") {
@@ -213,7 +213,10 @@ func TestTaskBoardActions(t *testing.T) {
 	if code, out := postTask(t, beta, map[string]any{"action": "release", "task_id": id, "reason": "busy"}); code != http.StatusOK {
 		t.Errorf("release: %d %v", code, out)
 	}
-	postTask(t, beta, map[string]any{"action": "claim", "task_id": id})
+	_, out = postTask(t, beta, map[string]any{"action": "claim", "task_id": id})
+	if ctx, _ := out["context"].(string); !strings.Contains(ctx, "busy") {
+		t.Errorf("claim returned context %q, want the release reason", ctx)
+	}
 	if code, out := postTask(t, beta, map[string]any{"action": "complete", "task_id": id, "result": "r"}); code != http.StatusOK {
 		t.Errorf("complete: %d %v", code, out)
 	}

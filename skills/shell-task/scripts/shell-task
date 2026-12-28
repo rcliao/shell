@@ -105,7 +105,13 @@ if printf '%s' "$RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); sy
       echo "Task posted to the board: $TASK_ID"
       ;;
     claim)
-      echo "Task $TASK_ID is yours."
+      printf '%s' "$RESP" | python3 -c "
+import sys, json
+t = json.load(sys.stdin)
+print(f\"Task {t['task_id']} is yours (from {t['from']}).\")
+print(f\"Description: {t['description']}\")
+if t.get('context'): print(f\"Context: {t['context']}\")
+"
       ;;
     release)
       echo "Task $TASK_ID is back on the board."
@@ -116,11 +122,12 @@ import sys, json
 d = json.load(sys.stdin)
 def age(m):
     return f'{m}m' if m < 60 else f'{m // 60}h' if m < 48 * 60 else f'{m // 1440}d'
-for title, key in (('Open', 'open'), ('Being worked on', 'held')):
+for title, key in (('Open', 'open'), ('Taken', 'held')):
     tasks = d.get(key) or []
     print(f'{title}: {len(tasks)}')
     for t in tasks:
-        who = f\"held by {t['to']} for {age(t['age_minutes'])}, \" if key == 'held' else ''
+        verb = 'held by' if t['status'] == 'working' else 'waiting for'
+        who = f\"{verb} {t['to']} for {age(t['age_minutes'])}, \" if key == 'held' else ''
         print(f\"- {t['id']} ({who}from {t['from']}): {t['description']}\")
 "
       ;;

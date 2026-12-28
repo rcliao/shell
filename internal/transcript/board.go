@@ -85,14 +85,15 @@ func (s *TaskStore) whyNot(taskID string) error {
 	return &TakenError{Holder: t.ToAgent}
 }
 
-// Board returns the open tasks and the ones being worked on, oldest first.
-// A held task's UpdatedAt is when it was claimed.
+// Board returns the open tasks and the ones an agent has, oldest first. A held
+// task is working once claimed, and pending while it waits for its recipient;
+// its UpdatedAt is when it was claimed or sent.
 func (s *TaskStore) Board() (open, held []Task, err error) {
 	rows, err := s.db.Query(`
 		SELECT id, chat_id, goal_id, from_agent, to_agent, description, context,
 		       status, result, telegram_msg_id, ttl_minutes, created_at, updated_at, completed_at
 		FROM tasks
-		WHERE status = ? OR (status = ? AND to_agent = '')
+		WHERE status IN (?, ?)
 		ORDER BY rowid ASC`, TaskWorking, TaskPending)
 	if err != nil {
 		return nil, nil, err

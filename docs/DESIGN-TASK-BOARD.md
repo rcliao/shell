@@ -23,16 +23,19 @@ nothing showed who had it, so two agents could start the same work.
    its completion notice stays out of chats too; the poster gets the result as
    an event and in the heartbeat's recent completions.
 5. Claims are not released automatically. The board shows how long a task has
-   been held, and the other agent asks.
+   been held, and the other agent asks. Tasks sent straight to an agent are on
+   the board too, as waiting for that agent until it claims them.
 6. An unknown recipient is an error, not a stored task (Evidence 1).
 7. Overdue tasks are shown as overdue, never failed automatically (Evidence 2).
 
 ## Data flow
 
 1. Agent A posts a task: what is needed, and what is known.
-2. At its next heartbeat, each agent sees "N open task(s) on the board" with
-   the oldest one, and can list the board.
-3. Agent B claims it. The task is now B's, and is in B's pending list like any
+2. At its next heartbeat, each agent sees "N open task(s) on the board", and
+   can list the board. The line comes back when a task is new or put back, and
+   otherwise once a day per task, so a task nobody can take yet doesn't cost
+   both agents a turn on every beat.
+3. Agent B claims it, and gets the full description and context. The task is now B's, and is in B's pending list like any
    task sent to B. A trying the same gets "taken by B".
 4. B completes it, and A gets the result. Or B releases it with a reason,
    which is added to the task's context, and it is open again.
@@ -48,7 +51,7 @@ nothing showed who had it, so two agents could start the same work.
 ## Interfaces
 
 - `shell-task post --description … [--context …]`
-- `shell-task board`: open tasks, then the ones being worked on with holder and age
+- `shell-task board`: open tasks, then the taken ones with holder and age
 - `shell-task claim --id …`: 409 "taken by <agent>" if another agent has it
 - `shell-task release --id … --reason …`: holder only
 - `shell-task create --to …`: bot username, name or alias in any case

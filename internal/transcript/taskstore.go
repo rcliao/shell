@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -231,14 +232,20 @@ func (s *TaskStore) PendingTasksFor(agentUsername string) ([]Task, error) {
 	return scanTasks(rows)
 }
 
-// RecentTasks returns recent tasks (any status) for context awareness.
+// recentTasksWindow is how many of the newest tasks RecentTasks looks through.
+const recentTasksWindow = 200
+
+// RecentTasks returns the tasks that changed last (any status), oldest change
+// first, so a task that waited on the board shows up when it is finished. The
+// sort is done here because updated_at is stored in more than one text format,
+// which SQLite can't put in order.
 func (s *TaskStore) RecentTasks(limit int) ([]Task, error) {
 	rows, err := s.db.Query(`
 		SELECT id, chat_id, goal_id, from_agent, to_agent, description, context,
 		       status, result, telegram_msg_id, ttl_minutes, created_at, updated_at, completed_at
 		FROM tasks
-		ORDER BY created_at DESC
-		LIMIT ?`, limit)
+		ORDER BY rowid DESC
+		LIMIT ?`, max(limit, recentTasksWindow))
 	if err != nil {
 		return nil, err
 	}
@@ -247,11 +254,9 @@ func (s *TaskStore) RecentTasks(limit int) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Reverse to oldest-first.
-	for i, j := 0, len(tasks)-1; i < j; i, j = i+1, j-1 {
-		tasks[i], tasks[j] = tasks[j], tasks[i]
-	}
-	return tasks, nil
+	slices.Reverse(tasks) // oldest first, so the stable sort keeps ties in order
+	slices.SortStableFunc(tasks, func(a, b Task) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	return tasks[max(0, len(tasks)-limit):], nil
 }
 
 // ExpireOverdueTasks fails tasks that have exceeded their TTL and publishes events.

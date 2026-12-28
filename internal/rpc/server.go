@@ -896,7 +896,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to fail task: "+err.Error())
 			return
 		}
-		slog.Info("rpc: failed task", "task_id", req.TaskID, "reason", reason)
+		slog.Info("rpc: failed task", "task_id", req.TaskID, "by", s.botUsername, "reason", reason)
 		if t, err := s.taskStore.GetTask(req.TaskID); err == nil && t != nil && t.FromAgent != t.ToAgent && s.notify != nil && t.ChatID != 0 {
 			s.notify(t.ChatID, 0, fmt.Sprintf("❌ Task %s failed: %s", req.TaskID[:8], reason))
 		}
@@ -1029,6 +1029,7 @@ func (s *Server) handleTaskBoard(w http.ResponseWriter, req TaskRequest) {
 					"to":          t.ToAgent,
 					"description": t.Description,
 					"context":     t.Context,
+					"status":      t.Status,
 					"age_minutes": int(time.Since(t.UpdatedAt).Minutes()),
 				})
 			}
@@ -1047,7 +1048,18 @@ func (s *Server) handleTaskBoard(w http.ResponseWriter, req TaskRequest) {
 		return
 	}
 	slog.Info("rpc: task board", "action", req.Action, "task_id", req.TaskID, "by", s.botUsername)
-	writeJSON(w, map[string]any{"ok": true, "task_id": req.TaskID})
+	out := map[string]any{"ok": true, "task_id": req.TaskID}
+	if req.Action == "claim" {
+		// The claimer needs all of it: earlier release reasons and where the
+		// result should go are in the context.
+		t, err := s.taskStore.GetTask(req.TaskID)
+		if err != nil || t == nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("claimed %s, but could not read it back: %v", req.TaskID, err))
+			return
+		}
+		out["from"], out["description"], out["context"] = t.FromAgent, t.Description, t.Context
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleSkillsReload(w http.ResponseWriter, r *http.Request) {

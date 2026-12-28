@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestBoardClaimHasOneWinner(t *testing.T) {
@@ -136,6 +137,9 @@ func TestBoardPassBackAndWithdraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if open, held, _ := ts.Board(); len(open) != 0 || len(held) != 1 || held[0].Status != TaskPending {
+		t.Errorf("board: open %+v, held %+v; want the task waiting for beta_bot", open, held)
+	}
 	if err := ts.ClaimTask(id, "alpha_bot"); err == nil {
 		t.Error("claimed a task assigned to another agent")
 	}
@@ -156,5 +160,30 @@ func TestBoardPassBackAndWithdraw(t *testing.T) {
 	}
 	if _, err := ts.CreateTask(Task{FromAgent: "alpha_bot", Description: "no recipient"}); err == nil {
 		t.Error("CreateTask without a recipient put a task on the board")
+	}
+}
+
+// The task that changed last comes last, whatever text format its time is in.
+func TestRecentTasksByLastChange(t *testing.T) {
+	ts := tempTaskStore(t)
+	now := time.Now()
+	for _, r := range []struct {
+		id      string
+		updated any
+	}{
+		{"finished-now", now},
+		{"sql-format", now.Add(-time.Hour).UTC().Format("2006-01-02 15:04:05")},
+		{"oldest", now.Add(-2 * time.Hour).In(time.FixedZone("JST", 9*3600))},
+	} {
+		if _, err := ts.CreateTask(Task{ID: r.id, FromAgent: "alpha_bot", ToAgent: "beta_bot"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ts.db.Exec(`UPDATE tasks SET updated_at = ? WHERE id = ?`, r.updated, r.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ts.RecentTasks(2)
+	if err != nil || len(got) != 2 || got[0].ID != "sql-format" || got[1].ID != "finished-now" {
+		t.Errorf("got %+v, %v; want sql-format, finished-now", got, err)
 	}
 }
