@@ -34,7 +34,7 @@ const TaskKindScheduleFire = "schedule.fire"
 // queue the overlap question.
 const payloadSchedulePath = "$.schedule_id"
 
-// fireLeaseGrace pads the lease beyond the job timeout. The lease must outlive
+// fireLeaseGrace pads the lease beyond the longest run. The lease must outlive
 // the work it protects — a lease that expires under a running turn invites a
 // second worker to start the same fire, which is precisely the duplicate the
 // queue exists to prevent.
@@ -333,6 +333,18 @@ const queuePollInterval = 5 * time.Second
 // schedules can produce.
 const queueWorkers = 4
 
+// leaseDuration covers a fire that uses every attempt: each may run for the
+// whole job timeout, with a backoff before each retry. Sizing it for a single
+// attempt let the sweep hand a still-running job to a second worker. A dead
+// process is reclaimed by owner, so a long lease does not delay recovery.
+func (s *Scheduler) leaseDuration() time.Duration {
+	d := fireLeaseGrace
+	for attempt := 1; attempt <= s.retry.MaxAttempts; attempt++ {
+		d += s.jobTimeout + s.retry.Backoff(attempt)
+	}
+	return d
+}
+
 // leaseAndRunOne runs at most one task of any kind, reporting whether it found
 // work. Dispatch is by kind through the registry; this function knows nothing
 // about what any particular kind means.
@@ -340,7 +352,7 @@ func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
 	// Taken before the lease, so a restart never sees a leased task unheld.
 	defer s.holdRestart()()
 
-	task, err := s.queue.LeaseNext(s.queueOwner, s.jobTimeout+fireLeaseGrace)
+	task, err := s.queue.LeaseNext(s.queueOwner, s.leaseDuration())
 	if err != nil {
 		slog.Warn("worker: lease failed", "error", err)
 		return false
