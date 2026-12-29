@@ -1,7 +1,6 @@
 package process
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -23,7 +23,7 @@ type persistentProc struct {
 	stdin  io.WriteCloser
 	stdinW *syncWriter // all protocol writes go through this (parse loop + V2-H46 injector run concurrently)
 	stdout io.Reader
-	stderr bytes.Buffer
+	stderr *tailBuffer // written by exec while the process runs
 
 	sessionID string // Claude session ID (from init response); guarded by turn.mu (read by the mid-turn injector)
 	key       SessionKey
@@ -477,8 +477,8 @@ func (m *Manager) spawnPersistent(ctx context.Context, req AgentRequest) (*persi
 		cancel()
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -612,6 +612,37 @@ func (p *persistentProc) sendMessage(ctx context.Context, req AgentRequest, emit
 	}
 }
 
+// stderrTail is how much of a persistent process's stderr is kept.
+const stderrTail = 4 << 10
+
+// tailBuffer keeps the last stderrTail bytes written to it. A persistent
+// process can run for hours, so its stderr must not grow without a limit. It is
+// safe to read while the process still writes.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if extra := len(b.buf) - stderrTail; extra > 0 {
+		b.buf = append(b.buf[:0], b.buf[extra:]...)
+	}
+	return len(p), nil
+}
+
+// String returns the kept text. It works on nil, for a process built in a test.
+func (b *tailBuffer) String() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.ToValidUTF8(string(b.buf), "")
+}
+
 // stdinCloseGrace is how long the CLI gets to exit on its own after stdin is
 // closed. Closing stdin is the protocol's own end-of-input signal, so a healthy
 // process finishes its turn and exits by itself — the graceful path.
@@ -641,7 +672,14 @@ func (p *persistentProc) kill() {
 	go func() { exited <- p.cmd.Wait() }()
 
 	select {
-	case <-exited:
+	case err := <-exited:
+		if err != nil {
+			// It crashed or was told to stop, maybe long before this call.
+			// Its stderr is the only place that says why.
+			slog.Warn("persistent process exited with an error",
+				"chat_id", p.key.ChatID, "thread_id", p.key.ThreadID, "error", err, "stderr", p.stderr.String())
+			return
+		}
 		slog.Info("persistent process exited cleanly on stdin close",
 			"chat_id", p.key.ChatID, "thread_id", p.key.ThreadID)
 		return
