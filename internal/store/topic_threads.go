@@ -158,8 +158,8 @@ func (s *Store) BumpTopicThread(chatID int64, topic string, msgID int64) (*Topic
 // LogTopicTurn appends a row to the turn log for diagnostic / reconstruction.
 // Lightweight — keeps the snippet to 200 chars.
 func (s *Store) LogTopicTurn(threadID, msgID int64, role, snippet string) error {
-	if len(snippet) > 200 {
-		snippet = snippet[:200]
+	if r := []rune(snippet); len(r) > 200 {
+		snippet = string(r[:200])
 	}
 	_, err := s.db.Exec(`
 		INSERT INTO topic_turn_log (thread_id, msg_id, role, snippet)

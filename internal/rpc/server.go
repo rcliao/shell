@@ -840,10 +840,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 		slog.Info("rpc: completed delegated task", "task_id", req.TaskID, "by", s.botUsername)
 		// Notify originator via Telegram if this is a cross-agent task.
 		if t, err := s.taskStore.GetTask(req.TaskID); err == nil && t != nil && t.FromAgent != t.ToAgent && s.notify != nil && t.ChatID != 0 {
-			preview := req.Result
-			if len(preview) > 80 {
-				preview = preview[:80] + "..."
-			}
+			preview := cutRunes(req.Result, 80)
 			s.notifyTask(t.ChatID, fmt.Sprintf("✅ %s completed task %s: %s", s.botUsername, req.TaskID[:8], preview))
 		}
 		writeJSON(w, map[string]any{"ok": true, "task_id": req.TaskID})
@@ -883,10 +880,7 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 		slog.Info("rpc: created task", "task_id", taskID, "from", fromAgent, "to", toAgent, "description", req.Description)
 		// Send Telegram notification for cross-agent delegation.
 		if toAgent != fromAgent && s.notify != nil && req.ChatID != 0 {
-			desc := req.Description
-			if len(desc) > 80 {
-				desc = desc[:80] + "..."
-			}
+			desc := cutRunes(req.Description, 80)
 			s.notifyTask(req.ChatID, fmt.Sprintf("📋 %s → @%s: %s", fromAgent, toAgent, desc))
 		}
 		writeJSON(w, map[string]any{"ok": true, "task_id": taskID})
@@ -1188,10 +1182,7 @@ func (s *Server) handleHeartbeatLog(w http.ResponseWriter, r *http.Request) {
 				entry.Kind = "regular"
 			}
 		}
-		if len(content) > truncLen {
-			content = content[:truncLen] + "..."
-		}
-		entry.Content = content
+		entry.Content = cutRunes(content, truncLen)
 		entries = append(entries, entry)
 	}
 

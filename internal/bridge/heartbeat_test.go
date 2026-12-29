@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/rcliao/shell/internal/transcript"
 )
@@ -163,5 +164,28 @@ func TestEnrichHeartbeatPrompt_FullTaskIDs(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt does not contain %q:\n%s", want, p)
 		}
+	}
+}
+
+// Results are cut by characters: cut by bytes, a Chinese one can end in half
+// a character.
+func TestEnrichHeartbeatPrompt_CutsWholeCharacters(t *testing.T) {
+	b := testBridgeWithMemory(t)
+	ts, err := transcript.OpenTaskStore(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ts.CloseTaskStore() })
+	b.taskStore, b.agentBotUsername = ts, "beta_bot"
+	id, err := ts.CreateTask(transcript.Task{FromAgent: "alpha_bot", ToAgent: "beta_bot", Description: "d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.CompleteTask(id, strings.Repeat("字", 101)); err != nil {
+		t.Fatal(err)
+	}
+	p := b.enrichHeartbeatPrompt(context.Background(), SystemChatID, "check in", false)
+	if !utf8.ValidString(p) || !strings.Contains(p, " "+strings.Repeat("字", 100)+"…\n") {
+		t.Errorf("result is not cut to 100 whole characters:\n%q", p)
 	}
 }

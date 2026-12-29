@@ -1278,10 +1278,11 @@ func addressedTo(text string, aliases []string) bool {
 
 // truncate returns the first n characters of a string, appending "..." if truncated.
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return string(r[:n]) + "..."
 }
 
 // isPeerBot checks if the message sender is a known peer bot.

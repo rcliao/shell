@@ -423,10 +423,11 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 }
 
 func truncate(s string, max int) string {
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
-	return s[:max] + "..."
+	return string(r[:max]) + "..."
 }
 
 // CloseTaskStore closes the database.

@@ -194,8 +194,13 @@ func firstLine(s string, max int) string {
 			break
 		}
 	}
-	if len(s) > max {
-		return s[:max] + "..."
+	return cutRunes(s, max)
+}
+
+// cutRunes shortens s to n characters. A cut by bytes can split a character.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "..."
 	}
 	return s
 }

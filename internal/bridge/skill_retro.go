@@ -316,8 +316,8 @@ func (b *Bridge) buildSkillInventoryDigest() string {
 		sb.WriteString("] ")
 		// One-line description — truncate to keep the digest compact.
 		desc := strings.ReplaceAll(s.Description, "\n", " ")
-		if len(desc) > 80 {
-			desc = desc[:77] + "..."
+		if r := []rune(desc); len(r) > 80 {
+			desc = string(r[:77]) + "..."
 		}
 		sb.WriteString(desc)
 		sb.WriteString("\n")
