@@ -112,6 +112,24 @@ func retryBusySend(chatID int64, sender string, run func() (bridge.AgentResponse
 	return resp, err
 }
 
+// runTaskTurn runs the turn for a task event unless the task is already
+// closed. Another session (a chat turn, a heartbeat) often closes it between
+// the event and the turn, so the status is read again before every attempt,
+// including the retries after a busy session. A failed lookup runs the turn.
+func runTaskTurn(taskID string, get func(string) (*transcript.Task, error), run func() (bridge.AgentResponse, error)) error {
+	_, err := retryBusySend(bridge.SystemChatID, "scheduler", func() (bridge.AgentResponse, error) {
+		if t, err := get(taskID); err == nil && t != nil {
+			switch t.Status {
+			case transcript.TaskCompleted, transcript.TaskFailed, transcript.TaskCanceled:
+				slog.Info("scheduler: task already closed, no turn", "task_id", taskID, "status", t.Status)
+				return bridge.AgentResponse{}, nil
+			}
+		}
+		return run()
+	})
+	return err
+}
+
 func New(cfg config.Config) (*Daemon, error) {
 	// Open encrypted secret store (if enabled) before anything reads tokens.
 	config.OpenSecretStore(cfg.Secrets)
@@ -1228,7 +1246,12 @@ func New(cfg config.Config) (*Daemon, error) {
 					// Always process tasks in SystemChat (agent's inner monologue) to avoid
 					// preemption by user messages in the originating chat session.
 					slog.Info("scheduler: firing task prompt", "task_id", data.TaskID, "system_chat", bridge.SystemChatID)
-					onPrompt(context.Background(), bridge.SystemChatID, taskPrompt)
+					err := runTaskTurn(data.TaskID, taskStore.GetTask, func() (bridge.AgentResponse, error) {
+						return br.HandleMessageStreaming(context.Background(), bridge.SystemChatID, 0, taskPrompt, "scheduler", nil, nil, nil)
+					})
+					if err != nil {
+						slog.Error("scheduler: task turn failed", "task_id", data.TaskID, "error", err)
+					}
 				},
 			)
 			slog.Info("scheduler: task polling enabled", "agent", botUser)
