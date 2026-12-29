@@ -74,6 +74,9 @@ type Daemon struct {
 	// to exec. Without this flag the two paths race and the daemon can die
 	// instead of restarting (pika was down 90min on 7/14 from exactly this).
 	restartPending atomic.Bool
+	// waits holds peer messages and tasks until their session is free. Drain
+	// and Shutdown end the waits, so they never hold up a restart.
+	waits *turnWaiter
 }
 
 // RestartPending reports whether a drain-restart is in progress, meaning a
@@ -112,20 +115,28 @@ func retryBusySend(chatID int64, sender string, run func() (bridge.AgentResponse
 	return resp, err
 }
 
-// runTaskTurn runs the turn for a task event unless the task is already
-// closed. Another session (a chat turn, a heartbeat) often closes it between
-// the event and the turn, so the status is read again before every attempt,
-// including the retries after a busy session. A failed lookup runs the turn.
-func runTaskTurn(taskID string, get func(string) (*transcript.Task, error), run func() (bridge.AgentResponse, error)) error {
-	_, err := retryBusySend(bridge.SystemChatID, "scheduler", func() (bridge.AgentResponse, error) {
-		if t, err := get(taskID); err == nil && t != nil {
-			switch t.Status {
-			case transcript.TaskCompleted, transcript.TaskFailed, transcript.TaskCanceled:
-				slog.Info("scheduler: task already closed, no turn", "task_id", taskID, "status", t.Status)
-				return bridge.AgentResponse{}, nil
-			}
+// runTaskTurn runs the turn for a task event once the system session is free,
+// unless the task is already closed. Another session (a chat turn, a heartbeat)
+// often closes it between the event and the turn, so the status is read again
+// right before the turn. A failed lookup runs the turn.
+func runTaskTurn(w *turnWaiter, taskID string, busy func() bool, get func(string) (*transcript.Task, error), run func(waited time.Duration) (bridge.AgentResponse, error)) error {
+	closed := func() bool {
+		t, err := get(taskID)
+		if err != nil || t == nil {
+			return false
 		}
-		return run()
+		switch t.Status {
+		case transcript.TaskCompleted, transcript.TaskFailed, transcript.TaskCanceled:
+			slog.Info("scheduler: task already closed, no turn", "task_id", taskID, "status", t.Status)
+			return true
+		}
+		return false
+	}
+	_, err := w.run(process.SessionKey{ChatID: bridge.SystemChatID}, "scheduler", busy, func(waited time.Duration) (bridge.AgentResponse, error) {
+		if closed() {
+			return bridge.AgentResponse{}, nil
+		}
+		return run(waited)
 	})
 	return err
 }
@@ -1005,6 +1016,7 @@ func New(cfg config.Config) (*Daemon, error) {
 	// scheduling, and without a worker they queue forever. See the headless
 	// branch after this block.
 	var sched *scheduler.Scheduler
+	waits := newTurnWaiter()
 	if cfg.Scheduler.Enabled {
 		adapter := scheduler.NewStoreAdapter(st)
 		// Scheduler callbacks operate on main-thread sessions (thread_id = 0).
@@ -1152,6 +1164,11 @@ func New(cfg config.Config) (*Daemon, error) {
 			sched.SetTaskPoll(
 				// Poll: consume events.
 				func() []string {
+					// Reading an event consumes it. While the daemon drains
+					// no new turn starts, so leave it for the next one.
+					if waits.isStopped() {
+						return nil
+					}
 					events, err := taskStore.ConsumeEvents(botUser)
 					if err != nil {
 						slog.Error("scheduler: failed to consume events", "error", err)
@@ -1173,12 +1190,20 @@ func New(cfg config.Config) (*Daemon, error) {
 							}
 							slog.Info("a2a: received peer turn", "from", p.From, "chat_id", p.ChatID, "depth", p.Depth)
 							go func(pl bridge.A2APayload) {
+								defer br.HoldRestart()()
 								prompt := bridge.A2ADeliveryPrompt(pl.From, pl.Depth, pl.Text)
-								// Busy session (e.g. the group is mid-human-turn) →
-								// retry on a backoff rather than losing the hand-off (V2-H16).
-								resp, err := syntheticTurn(context.Background(), br, pl.ChatID, pl.ThreadID, prompt, pl.From)
+								// The event is consumed, so nobody sends this
+								// again: wait for a busy session (V2-H16).
+								resp, err := waits.run(process.SessionKey{ChatID: pl.ChatID, ThreadID: pl.ThreadID}, pl.From,
+									func() bool { return br.SessionBusy(pl.ChatID, pl.ThreadID) },
+									func(waited time.Duration) (bridge.AgentResponse, error) {
+										return br.HandleMessageStreaming(context.Background(), pl.ChatID, pl.ThreadID, prompt+waitedNote(waited), pl.From, nil, nil, nil)
+									})
+								if errors.Is(err, process.ErrSessionBusy) || errors.Is(err, errTurnWaitStopped) {
+									notePeerMessageLost(st, pl, err)
+								}
 								if err != nil {
-									slog.Error("a2a: turn failed", "chat_id", pl.ChatID, "error", err)
+									slog.Error("a2a: turn failed", "chat_id", pl.ChatID, "thread_id", pl.ThreadID, "error", err)
 									return
 								}
 								// [noop] / empty → the peer chose not to reply; end the chain silently.
@@ -1246,10 +1271,14 @@ func New(cfg config.Config) (*Daemon, error) {
 					// Always process tasks in SystemChat (agent's inner monologue) to avoid
 					// preemption by user messages in the originating chat session.
 					slog.Info("scheduler: firing task prompt", "task_id", data.TaskID, "system_chat", bridge.SystemChatID)
-					err := runTaskTurn(data.TaskID, taskStore.GetTask, func() (bridge.AgentResponse, error) {
-						return br.HandleMessageStreaming(context.Background(), bridge.SystemChatID, 0, taskPrompt, "scheduler", nil, nil, nil)
-					})
+					err := runTaskTurn(waits, data.TaskID,
+						func() bool { return br.SessionBusy(bridge.SystemChatID, 0) },
+						taskStore.GetTask,
+						func(waited time.Duration) (bridge.AgentResponse, error) {
+							return br.HandleMessageStreaming(context.Background(), bridge.SystemChatID, 0, taskPrompt+waitedNote(waited), "scheduler", nil, nil, nil)
+						})
 					if err != nil {
+						// The task stays open and is on the heartbeat agenda.
 						slog.Error("scheduler: task turn failed", "task_id", data.TaskID, "error", err)
 					}
 				},
@@ -1433,6 +1462,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		store:     st,
 		memory:    mem,
 		scheduler: sched,
+		waits:     waits,
 		tunnelMgr: tunnelMgr,
 		pmMgr:     pmMgr,
 		rpcServer: rpcSrv,
@@ -1750,6 +1780,7 @@ func (d *Daemon) replayUnfinishedTurns(ctx context.Context) {
 // by the long-poll offset after the new daemon starts.
 func (d *Daemon) Drain(timeout time.Duration) {
 	d.restartPending.Store(true)
+	d.waits.stop()
 	active := d.bridge.ActiveTurns()
 	slog.Info("drain: stopping poller before restart", "active_turns", active, "timeout", timeout)
 	if d.pollCancel != nil {
@@ -1767,6 +1798,7 @@ const cutOffNoticeWait = 5 * time.Second
 // Shutdown gracefully stops all components.
 func (d *Daemon) Shutdown() {
 	slog.Info("daemon shutting down")
+	d.waits.stop()
 	if d.rpcServer != nil {
 		d.rpcServer.Stop()
 	}

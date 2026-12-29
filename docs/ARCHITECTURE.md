@@ -847,6 +847,16 @@ recipient's daemon polls events by its own bot username and starts a turn. A
 name that matches no known agent gets a 400 listing the valid ones and stores
 nothing, because no daemon would ever pick that event up.
 
+Task turns run in the system session, and a message one agent addresses to
+another (A2A) runs in the session of its chat and thread. Both events are
+consumed when they are read, so nobody sends them again. If the session is
+busy, the turn waits for it, up to 50 minutes (`internal/daemon/turnwait.go`).
+It starts only when the session was free on two looks in a row, five seconds
+apart, so a person's message that is already queued goes first. After a wait of two minutes or more, the
+prompt says how old the message is. A restart ends the wait at once. A turn
+that never ran stays visible in the heartbeat agenda: a task as a pending task,
+a peer message as a `bridge/peer_message_missed` event.
+
 Giving a task to a peer, completing it and failing it each post one line to the
 task's chat. `agent.ops_threads` (chat id to thread id, in each agent's own
 config) sends those lines to that chat's operations thread; a chat not listed
