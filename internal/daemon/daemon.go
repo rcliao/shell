@@ -1738,6 +1738,9 @@ func (d *Daemon) Drain(timeout time.Duration) {
 	}
 }
 
+// cutOffNoticeWait bounds the wait for cut-off turns to post their notice.
+const cutOffNoticeWait = 5 * time.Second
+
 // Shutdown gracefully stops all components.
 func (d *Daemon) Shutdown() {
 	slog.Info("daemon shutting down")
@@ -1760,6 +1763,10 @@ func (d *Daemon) Shutdown() {
 		d.browser.Shutdown()
 	}
 	d.proc.KillAll()
+	// Turns cut off just now still have to say so in their chat.
+	if !d.bridge.WaitReleased(cutOffNoticeWait) {
+		slog.Warn("shutdown: some turns were still open")
+	}
 	d.store.Close()
 	if d.memory != nil {
 		d.memory.Close()

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rcliao/shell/internal/process"
@@ -368,6 +369,8 @@ type TurnLedger interface {
 	// Abandon gives up on answering in this process, leaving the message to be
 	// replayed. Distinct from Complete because the person is still unanswered.
 	Abandon(chatID int64, telegramMsgID int) error
+	// Renew says the turn is still running, so its record must not go stale.
+	Renew(chatID int64, telegramMsgID int) error
 	// Undelivered counts turns received within maxAge whose reply has not been
 	// delivered. Drain's second phase blocks on this, so a ledger that cannot
 	// answer it turns the barrier into a no-op — which is exactly what happened
@@ -410,6 +413,49 @@ func (b *Bridge) AbandonPendingTurn(chatID int64, telegramMsgID int) error {
 		return b.turnLedger.Abandon(chatID, telegramMsgID)
 	}
 	return nil
+}
+
+// keepPendingEvery is how often a running turn renews its record: several times
+// within the ledger's lease, so one failed write costs nothing.
+var keepPendingEvery = 5 * time.Minute
+
+// KeepPendingTurn keeps a turn's ledger record alive until release is called.
+// Hold it from BeginPendingTurn until the turn is over, waiting included. When
+// a restart kills the turn, nobody calls release and the record is recent
+// enough to be replayed. release may be called more than once.
+//
+// On pending_turns this does nothing: its boot replay goes by arrival time.
+func (b *Bridge) KeepPendingTurn(chatID int64, telegramMsgID int) (release func()) {
+	if b.turnLedger == nil {
+		return func() {}
+	}
+	stop := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(keepPendingEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if err := b.turnLedger.Renew(chatID, telegramMsgID); err != nil {
+					slog.Warn("pending turn: renew failed", "chat_id", chatID, "error", err)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(stop) }) }
+}
+
+// CutOffNotice is what a person sees in place of a reply when a restart cuts
+// off their turn. replays says whether the turn is on record and will be run
+// again by the next daemon.
+func CutOffNotice(replays bool) string {
+	if replays {
+		return "I have to restart in the middle of this. I'll pick it up again right after."
+	}
+	return "I had to restart in the middle of this and lost it. Please send it again."
 }
 
 // UndeliveredTurns counts recent turns whose reply has not landed yet, asking

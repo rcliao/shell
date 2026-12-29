@@ -370,6 +370,7 @@ const (
 )
 
 type harness struct {
+	store *store.Store
 	api   *fakeAPI
 	agent *fakeAgent
 	bot   *Bot
@@ -415,7 +416,7 @@ func newHarnessWithReactions(t *testing.T, reply string, reactions map[string]st
 		Authorize: func(userID, chatID int64, isGroup bool) bool { return userID == 42 || addr.Native(userID) },
 	})
 	b.handler.selfID = selfBot
-	return &harness{api: api, agent: agent, bot: b, br: br}
+	return &harness{api: api, agent: agent, bot: b, br: br, store: s}
 }
 
 func msg(id, channel, author, content string) *discordgo.Message {

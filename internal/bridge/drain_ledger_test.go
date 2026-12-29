@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -13,11 +14,13 @@ type fakeLedger struct {
 	err         error
 	askedWith   time.Duration
 	asked       int
+	renewed     atomic.Int32
 }
 
 func (f *fakeLedger) Begin(int64, int64, int, string, string) (bool, error) { return false, nil }
 func (f *fakeLedger) Complete(int64, int) error                             { return nil }
 func (f *fakeLedger) Abandon(int64, int) error                              { return nil }
+func (f *fakeLedger) Renew(int64, int) error                                { f.renewed.Add(1); return nil }
 func (f *fakeLedger) Undelivered(maxAge time.Duration) (int, error) {
 	f.asked++
 	f.askedWith = maxAge
@@ -88,5 +91,47 @@ func TestWaitDeliveriesProceedsWhenTheLedgerErrors(t *testing.T) {
 
 	if !b.waitDeliveries(time.Now().Add(5 * time.Second)) {
 		t.Fatal("a ledger read error blocked the restart instead of proceeding")
+	}
+}
+
+// A running turn keeps its record fresh, and stops once it is over.
+func TestKeepPendingTurnRenewsUntilReleased(t *testing.T) {
+	b, _ := drainTestBridge(t)
+	led := &fakeLedger{}
+	b.SetTurnLedger(led)
+	old := keepPendingEvery
+	keepPendingEvery = 5 * time.Millisecond
+	defer func() { keepPendingEvery = old }()
+
+	release := b.KeepPendingTurn(42, 7)
+	for i := 0; led.renewed.Load() < 2; i++ {
+		if i > 400 {
+			t.Fatal("a running turn was not renewed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	release()
+	release()
+	time.Sleep(20 * time.Millisecond)
+	n := led.renewed.Load()
+	time.Sleep(50 * time.Millisecond)
+	if got := led.renewed.Load(); got != n {
+		t.Fatalf("renewed %d more times after release", got-n)
+	}
+}
+
+func TestWaitReleased(t *testing.T) {
+	b, _ := drainTestBridge(t)
+	b.SetTurnLedger(&fakeLedger{undelivered: 3}) // left open for the next daemon
+	if !b.WaitReleased(time.Second) {
+		t.Fatal("open records must not hold a shutdown")
+	}
+	release := b.HoldRestart()
+	if b.WaitReleased(150 * time.Millisecond) {
+		t.Fatal("did not wait for a turn that is still posting")
+	}
+	release()
+	if !b.WaitReleased(time.Second) {
+		t.Fatal("still waiting after the turn was released")
 	}
 }

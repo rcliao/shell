@@ -100,6 +100,26 @@ type Manager struct {
 	// onUnsolicited receives turns the CLI produced on its own inside a
 	// persistent process (background subagent completions). Nil = log and drop.
 	onUnsolicited func(SessionKey, SendResult)
+
+	// closing is closed by KillAll: from then on no process is started, and a
+	// turn that loses its process reports ErrShuttingDown.
+	closing   chan struct{}
+	closeOnce sync.Once
+}
+
+// ErrShuttingDown is returned for a turn cut off by KillAll, or sent after it.
+// The daemon is about to exit or restart, so running the turn again here would
+// only start a process that is orphaned a moment later, on a session the next
+// daemon also uses.
+var ErrShuttingDown = errors.New("shutting down: the turn was cut off")
+
+func (m *Manager) isClosing() bool {
+	select {
+	case <-m.closing:
+		return true
+	default:
+		return false
+	}
 }
 
 type ManagerConfig struct {
@@ -164,6 +184,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		ghostDB:         cfg.GhostDB,
 		botUsername:     cfg.BotUsername,
 		permissionMode:  cfg.PermissionMode,
+		closing:         make(chan struct{}),
 	}
 	mgr.readyCond = sync.NewCond(&mgr.mu)
 	return mgr
@@ -285,6 +306,10 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 		return r
 	}
 
+	if m.isClosing() {
+		return stamp(SendResult{}), ErrShuttingDown
+	}
+
 	// Ephemeral (one-shot) turns bypass the persistent process entirely: a
 	// fresh subprocess answers this turn on req.Model and exits, leaving the
 	// chat's persistent session on its default model undisturbed. Used by the
@@ -297,6 +322,9 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 
 	// Try persistent process first (keeps process alive between messages).
 	result, err := m.sendPersistent(ctx, req, wrapped)
+	if (err != nil || looksLikeFailedResume(result)) && m.isClosing() {
+		return stamp(SendResult{}), fmt.Errorf("%w (%v)", ErrShuttingDown, err)
+	}
 	if err == nil && looksLikeFailedResume(result) {
 		// Zero-usage empty result: the subprocess produced NOTHING — no API
 		// call, no tokens, no error. Seen when resuming a transcript that a
@@ -331,11 +359,14 @@ func (m *Manager) SendEvents(ctx context.Context, req AgentRequest, emit EventFu
 	result, err = m.runClaudeBidirectional(ctx, req, wrapped)
 	// A turn that used up its whole budget is not a failed resume: running it
 	// again would repeat its side effects for another full budget.
-	if err != nil && req.SessionID != "" && !errors.Is(err, errSpawnTimeout) {
+	if err != nil && req.SessionID != "" && !errors.Is(err, errSpawnTimeout) && !m.isClosing() {
 		slog.Warn("resume failed, retrying as fresh session", "chat_id", req.ChatID, "thread_id", req.MessageThreadID, "error", err)
 		freshReq := req
 		freshReq.SessionID = ""
 		result, err = m.runClaudeBidirectional(ctx, freshReq, wrapped)
+	}
+	if err != nil && m.isClosing() && !errors.Is(err, ErrShuttingDown) {
+		err = fmt.Errorf("%w (%v)", ErrShuttingDown, err)
 	}
 	return stamp(result), err
 }
@@ -362,6 +393,14 @@ func (m *Manager) runClaudeBidirectional(ctx context.Context, req AgentRequest, 
 	}
 	procCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// KillAll only reaches persistent processes; this one stops itself.
+	go func() {
+		select {
+		case <-m.closing:
+			cancel()
+		case <-procCtx.Done():
+		}
+	}()
 
 	args, _ := buildClaudeArgs(req, m.claudeArgOpts())
 
@@ -448,6 +487,10 @@ func (m *Manager) runClaudeBidirectional(ctx context.Context, req AgentRequest, 
 		if procCtx.Err() == context.DeadlineExceeded {
 			return SendResult{}, fmt.Errorf("%w after %s", errSpawnTimeout, timeout)
 		}
+		if m.isClosing() {
+			// Before the partial-text case: half an answer is not the answer.
+			return SendResult{}, fmt.Errorf("%w (%v)", ErrShuttingDown, err)
+		}
 		if finalResult.Text != "" {
 			return finalResult, nil
 		}
@@ -514,8 +557,9 @@ func (m *Manager) KillProcess(key SessionKey) {
 	m.killPersistent(key)
 }
 
-// KillAll terminates all sessions.
+// KillAll terminates all sessions, for good: later sends get ErrShuttingDown.
 func (m *Manager) KillAll() {
+	m.closeOnce.Do(func() { close(m.closing) })
 	m.killAllPersistent()
 	m.mu.Lock()
 	defer m.mu.Unlock()

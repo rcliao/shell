@@ -106,3 +106,17 @@ func (b *Bridge) waitDeliveries(deadline time.Time) bool {
 		time.Sleep(deliveryPollInterval)
 	}
 }
+
+// WaitReleased waits until no turn is running and nothing is being sent, or the
+// timeout. Unlike WaitIdle it ignores the ledger: after a shutdown has cut the
+// turns, their records are meant to stay open for the next daemon.
+func (b *Bridge) WaitReleased(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for b.turnCount.Load() != 0 || b.deliveries.Load() != 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(deliveryPollInterval)
+	}
+	return true
+}

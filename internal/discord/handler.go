@@ -224,6 +224,7 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 			slog.Info("discord: skipping already-answered message", "chat_id", chat, "msg_id", msgID)
 			return
 		}
+		defer h.bridge.KeepPendingTurn(chat, msgID)()
 	}
 	start := time.Now()
 	status := h.statusSetter(w.channelID, m.ID)
@@ -295,6 +296,14 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 		resp.Text = stoppedText(resp.Text, by)
 	}
 
+	if errors.Is(err, process.ErrShuttingDown) {
+		// Not completed: the next daemon replays it from the ledger.
+		replays := len(images) == 0 && len(pdfs) == 0
+		slog.Warn("discord: turn cut off by a restart", "chat_id", chat, "thread_id", thread, "msg_id", msgID, "replays", replays)
+		h.clearStop(w.channelID, placeholder.ID)
+		h.editText(w.channelID, placeholder.ID, bridge.CutOffNotice(replays))
+		return
+	}
 	if err != nil {
 		slog.Error("discord: turn failed", "error", err, "chat_id", chat)
 		status("❌")

@@ -73,14 +73,25 @@ func wireMessageTurns(sched *scheduler.Scheduler, br *bridge.Bridge, st *store.S
 		if m.Attempt > 1 {
 			text += replayNote
 		}
-		resp, err := br.HandleMessageStreaming(ctx, m.ChatID, m.ThreadID, text, m.SenderName, nil, nil,
-			func(delta string) {
-				mu.Lock()
-				sb.WriteString(delta)
-				soFar := sb.String()
-				mu.Unlock()
-				_ = sink.Update(ctx, soFar)
-			})
+		run := func() (bridge.AgentResponse, error) {
+			return br.HandleMessageStreaming(ctx, m.ChatID, m.ThreadID, text, m.SenderName, nil, nil,
+				func(delta string) {
+					mu.Lock()
+					sb.WriteString(delta)
+					soFar := sb.String()
+					mu.Unlock()
+					_ = sink.Update(ctx, soFar)
+				})
+		}
+		var resp bridge.AgentResponse
+		var err error
+		if m.Attempt > 1 {
+			// A replay is the last attempt, and right after a restart a warm-up
+			// or a new message may hold the session: wait instead of failing.
+			resp, err = retryBusySend(m.ChatID, m.SenderName, run)
+		} else {
+			resp, err = run()
+		}
 		if err != nil {
 			return "", err
 		}

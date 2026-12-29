@@ -273,6 +273,15 @@ check, for messages nothing is holding; it only looks back 5 minutes from when a
 message arrived. Before the holds (2026-12-26) a reply that took longer than that
 to write could be dropped by a restart.
 
+A turn still running after the 15 minutes is cut. `Manager.KillAll` stops every
+process and refuses new ones, so the cut turn ends with
+`process.ErrShuttingDown` instead of starting again in a process nobody owns.
+The chat handler replaces the placeholder with a short notice and leaves the
+message open in the ledger, and the next daemon replays it. While a turn runs,
+`Bridge.KeepPendingTurn` keeps that ledger record from expiring. Messages with
+media are not in the ledger; their notice asks for the message again. Agent
+hand-offs, and messages folded into a running turn, are still not replayed.
+
 Environment variables set on Claude subprocess:
 - `SHELL_CHAT_ID` — current Telegram chat ID
 - `SHELL_BRIDGE_SOCK` — path to RPC Unix socket
