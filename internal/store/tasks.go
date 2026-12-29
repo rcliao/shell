@@ -253,32 +253,21 @@ func (s *Store) CompleteTask(id int64, result string) error {
 // FailTask records a failed attempt. The task returns to queued while attempts
 // remain, and becomes terminally failed once they are exhausted — so a
 // permanently broken task stops consuming workers instead of looping forever.
+//
+// One write statement, for the same reason as leaseOnce: this used to read the
+// attempts and then write in one transaction, and SQLite answers that upgrade
+// with an immediate SQLITE_BUSY when another connection writes. The failure was
+// then not recorded and the task stayed leased.
 func (s *Store) FailTask(id int64, errMsg string) (terminal bool, err error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-
-	var attempts, maxAttempts int
-	if err := tx.QueryRow(`SELECT attempts, max_attempts FROM tasks WHERE id = ?`, id).
-		Scan(&attempts, &maxAttempts); err != nil {
-		return false, err
-	}
-
-	terminal = attempts >= maxAttempts
-	state := TaskQueued
-	if terminal {
-		state = TaskFailed
-	}
-	if _, err := tx.Exec(`
-		UPDATE tasks SET state = ?, last_error = ?, lease_owner = '', leased_until = NULL,
-		                 done_at = CASE WHEN ? THEN ? ELSE done_at END
+	err = s.db.QueryRow(`
+		UPDATE tasks SET
+			state = CASE WHEN attempts >= max_attempts THEN ? ELSE ? END,
+			done_at = CASE WHEN attempts >= max_attempts THEN ? ELSE done_at END,
+			last_error = ?, lease_owner = '', leased_until = NULL
 		WHERE id = ?
-	`, state, errMsg, terminal, time.Now().UTC(), id); err != nil {
-		return false, err
-	}
-	return terminal, tx.Commit()
+		RETURNING attempts >= max_attempts
+	`, TaskFailed, TaskQueued, time.Now().UTC(), errMsg, id).Scan(&terminal)
+	return terminal, err
 }
 
 // FailTaskPermanent marks a task failed outright, ignoring remaining attempts.

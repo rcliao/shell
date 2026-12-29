@@ -616,3 +616,28 @@ func TestChatTurnReplaysInsideItsWindowAndNotAfter(t *testing.T) {
 		t.Fatalf("expired %d (%v), want the stale turn retired with a recorded outcome", n, err)
 	}
 }
+
+// A worker records a failure while other connections write. Every failure must
+// be recorded, or the task stays leased and nobody sees that it failed.
+func TestConcurrentFailTaskRecordsEveryFailure(t *testing.T) {
+	s := taskStore(t)
+	const tasks, rounds = 8, 40
+	var wg sync.WaitGroup
+	for i := 0; i < tasks; i++ {
+		id, _, err := s.EnqueueTask(Task{Kind: "soak", IdempotencyKey: fmt.Sprintf("fail:%d", i), MaxAttempts: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for r := 0; r < rounds; r++ {
+				if _, err := s.FailTask(id, "boom"); err != nil {
+					t.Errorf("task %d: %v", id, err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
