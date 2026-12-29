@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/rcliao/shell/internal/bridge"
+	"github.com/rcliao/shell/internal/process"
 )
 
 var errTimeout = errors.New("context deadline exceeded (Client.Timeout exceeded while awaiting headers)")
@@ -33,6 +35,7 @@ func (l *recordingLedger) Abandon(int64, int) error {
 	l.abandoned++
 	return nil
 }
+func (l *recordingLedger) Renew(int64, int) error                 { return nil }
 func (l *recordingLedger) Undelivered(time.Duration) (int, error) { return 0, nil }
 
 func deliveryHarness(t *testing.T, reply string) (*harness, *recordingLedger) {
@@ -182,5 +185,28 @@ func TestRestartWaitsForTheReplyToBePosted(t *testing.T) {
 	}
 	if led.completed != 1 {
 		t.Errorf("completed = %d, want 1", led.completed)
+	}
+}
+
+// cutAgent loses every turn to a shutdown.
+type cutAgent struct{ process.Agent }
+
+func (cutAgent) SendEvents(context.Context, process.AgentRequest, process.EventFunc) (process.SendResult, error) {
+	return process.SendResult{}, process.ErrShuttingDown
+}
+
+// A turn cut off by a restart says so, and stays on record for the replay.
+func TestTurnCutByRestartSaysSoAndStaysPending(t *testing.T) {
+	h, led := deliveryHarness(t, "")
+	br := bridge.New(cutAgent{h.agent.Agent}, h.store, nil, nil, false, "", nil, nil, nil, nil)
+	br.SetTurnLedger(led)
+	h.bot.handler.bridge = br
+	h.bot.handler.HandleMessage(context.Background(), msg("600000000000000109", dmChan, linkedUser, "a long job"))
+
+	if got := h.api.edits[h.api.sends[0].id]; got != bridge.CutOffNotice(true) {
+		t.Fatalf("placeholder holds %q, want the restart notice", got)
+	}
+	if led.completed != 0 || led.abandoned != 0 {
+		t.Fatalf("completed=%d abandoned=%d, want the record left open", led.completed, led.abandoned)
 	}
 }

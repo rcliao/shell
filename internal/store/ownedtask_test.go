@@ -295,3 +295,50 @@ func TestCountUndeliveredTurnsIgnoresAncientRows(t *testing.T) {
 		t.Fatalf("aged-out row: n=%d err=%v, want 0", n, err)
 	}
 }
+
+// A turn that outlives its first lease and expiry keeps its record while it is
+// renewed, and is still there for the next boot.
+func TestRenewKeepsALongTurnReplayable(t *testing.T) {
+	s := testStore(t)
+	const key, owner = "telegram:-100200300:77", "boot-1-111"
+	past := time.Now().UTC().Add(-time.Minute)
+	begin := func(k string) {
+		t.Helper()
+		if _, _, err := s.BeginOwnedTask(Task{Kind: "message.turn", IdempotencyKey: k,
+			MaxAttempts: 2, ExpiresAt: &past}, owner, -time.Minute); err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+	}
+	begin(key)
+	if err := s.RenewOwnedTask(key, "boot-1-999", time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTaskByIdempotencyKey(key); got.ExpiresAt.After(time.Now()) {
+		t.Fatal("another owner renewed the task")
+	}
+	if err := s.RenewOwnedTask(key, owner, time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ReclaimTasks(owner); err != nil || n != 0 {
+		t.Fatalf("the running turn was reclaimed from its own process: n=%d err=%v", n, err)
+	}
+	if n, err := s.ReclaimTasks("boot-1-222"); err != nil || n != 1 {
+		t.Fatalf("reclaim by the next boot: n=%d err=%v", n, err)
+	}
+	if got, err := s.LeaseTask("boot-1-222", time.Minute); err != nil || got == nil {
+		t.Fatalf("the cut turn is not replayable: got=%v err=%v", got, err)
+	}
+
+	// Settled rows stay settled.
+	const done = "telegram:-100200300:78"
+	begin(done)
+	if err := s.CompleteOwnedTask(done, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenewOwnedTask(done, owner, time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTaskByIdempotencyKey(done); got.State != TaskDone || got.LeasedUntil != nil {
+		t.Fatalf("renew touched a finished task: %+v", got)
+	}
+}

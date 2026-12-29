@@ -121,6 +121,21 @@ func (s *Store) AbandonOwnedTask(key, reason, owner string) error {
 	return err
 }
 
+// RenewOwnedTask pushes out the lease and the expiry of a task its owner is
+// still running. Only a leased row of THIS owner moves: one that was completed,
+// handed back or reclaimed in the meantime is left as it is.
+func (s *Store) RenewOwnedTask(key, owner string, leaseFor, ttl time.Duration) error {
+	if key == "" {
+		return fmt.Errorf("idempotency key is required")
+	}
+	now := time.Now().UTC()
+	_, err := s.db.Exec(`
+		UPDATE tasks SET leased_until = ?, expires_at = ?
+		WHERE idempotency_key = ? AND state = ? AND lease_owner = ?
+	`, now.Add(leaseFor), now.Add(ttl), key, TaskLeased, owner)
+	return err
+}
+
 // CountUndeliveredTurnsSince counts recent message turns that have not reached
 // a terminal state — the queue's answer to "is anyone still owed a reply?".
 //

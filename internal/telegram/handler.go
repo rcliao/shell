@@ -41,6 +41,9 @@ func friendlyTurnError(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, process.ErrShuttingDown) {
+		return bridge.CutOffNotice(false)
+	}
 	e := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(e, "deadline exceeded"), strings.Contains(e, "timeout"), strings.Contains(e, "timed out"):
@@ -2053,6 +2056,7 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 			slog.Info("skipping redelivered already-answered message", "chat_id", msg.Chat.ID, "telegram_msg_id", msg.ID)
 			return
 		}
+		defer h.bridge.KeepPendingTurn(msg.Chat.ID, msg.ID)()
 	}
 
 	// E2E clock (V2-H33): everything below is measured from handler entry so
@@ -2351,6 +2355,17 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	close(dirty)
 	<-editDone
 
+	if errors.Is(err, process.ErrShuttingDown) {
+		// Not completed: the next daemon replays it from the ledger.
+		replays := len(images) == 0 && len(pdfs) == 0
+		slog.Warn("turn cut off by a restart", "chat_id", msg.Chat.ID, "thread_id", threadID, "replays", replays)
+		b.EditMessageText(context.WithoutCancel(ctx), &bot.EditMessageTextParams{
+			ChatID:    msg.Chat.ID,
+			MessageID: msgID,
+			Text:      bridge.CutOffNotice(replays),
+		})
+		return
+	}
 	if err != nil {
 		slog.Error("bridge handle message failed", "error", err, "chat_id", msg.Chat.ID)
 		setReaction(ctx, b, msg.Chat.ID, msg.ID, "❌")

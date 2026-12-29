@@ -32,7 +32,8 @@ import (
 const telegramTransportName = "telegram"
 
 // telegramTurnTTL bounds how stale a reply may be before answering is worse
-// than staying silent. Matches the 30 minutes the old boot replay used, chosen
+// than staying silent. It counts from arrival, and again from each Renew: while
+// a turn runs the person is still waiting for it. Matches the 30 minutes the old boot replay used, chosen
 // then for the same reason: past that, an answer arrives in a conversation
 // that has moved on.
 const telegramTurnTTL = 30 * time.Minute
@@ -45,7 +46,8 @@ const telegramTurnMaxAttempts = 2
 // telegramLeaseGrace is how long the in-process turn's lease is honoured. It
 // only matters for a STALLED turn in a live process: a crashed one is detected
 // by owner mismatch, because a boot owner carries a start timestamp and so
-// differs even across a SIGHUP exec that keeps the PID.
+// differs even across a SIGHUP exec that keeps the PID. A turn that is still
+// running renews it (bridge.KeepPendingTurn).
 const telegramLeaseGrace = 30 * time.Minute
 
 // telegramTurnKey is the idempotency key for an inbound Telegram message.
@@ -104,6 +106,14 @@ func (q *queueTurnLedger) Complete(chatID int64, msgID int) error {
 // loses the answer just the same.
 func (q *queueTurnLedger) Undelivered(maxAge time.Duration) (int, error) {
 	return q.store.CountUndeliveredTurnsSince(scheduler.TaskKindMessageTurn, maxAge)
+}
+
+// Renew restarts both clocks of a turn that is still running. Without it a turn
+// longer than telegramLeaseGrace was reclaimed and expired while its own
+// process was still answering it, so a restart after that had nothing to replay
+// (observed 2026-12-28: a 57-minute turn cut by a deploy, and nobody was told).
+func (q *queueTurnLedger) Renew(chatID int64, msgID int) error {
+	return q.store.RenewOwnedTask(telegramTurnKey(chatID, msgID), q.owner, telegramLeaseGrace, telegramTurnTTL)
 }
 
 func (q *queueTurnLedger) Abandon(chatID int64, msgID int) error {
@@ -189,4 +199,4 @@ func wireTelegramQueue(sched *scheduler.Scheduler, send func(chatID, threadID in
 // Agents confabulate explanations for downtime they cannot perceive — inventing
 // routing and connection theories rather than saying they were down. The turn
 // has no other way to know it is a replay, so the fact is stated in the prompt.
-const replayNote = "\n\n[system note: the daemon was briefly offline and this message is being answered late via automatic replay. If your absence comes up, say honestly that you were down for a bit and are catching up — do not invent routing or connection theories.]"
+const replayNote = "\n\n[system note: the daemon was briefly offline and this message is being answered late via automatic replay. If your absence comes up, say honestly that you were down for a bit and are catching up — do not invent routing or connection theories. You may have started on this before the restart: check what is already done or already sent before you repeat a step.]"

@@ -181,6 +181,11 @@ reclaimed hours after it was due would report on a world that has moved on. Past
 its expiry a task is dropped with a recorded outcome rather than run late —
 recovery that knows when to stop.
 
+A turn that is still running is not stale, however long it takes. The handler
+renews the lease and the expiry of its own message task every five minutes
+(`bridge.KeepPendingTurn`), so a turn cut by a restart is replayed even when it
+had already run for longer than either of them.
+
 `result` closes the assign/report loop: an agent that assigns work reads it back
 when the task reaches `done`. That, plus `not_before`, is the whole of what the
 old delegation system did, minus its defect.
