@@ -159,10 +159,12 @@ type PausedSchedule struct {
 
 // AutoPausedSchedulesSince returns schedules the scheduler paused on its own
 // (paused_reason set) that were touched since a cutoff: the agent's own
-// schedules that need repair, not ones someone deliberately cancelled.
+// schedules that need repair, not ones someone deliberately cancelled or that
+// stopped with their project (project_*) or goal (goal_*).
 func (s *Store) AutoPausedSchedulesSince(since time.Time) ([]PausedSchedule, error) {
 	rows, err := s.db.Query(`SELECT id, label, paused_reason FROM schedules
 		WHERE enabled = 0 AND paused_reason != ''
+		  AND paused_reason NOT LIKE 'project_%' AND paused_reason NOT LIKE 'goal_%'
 		  AND (last_run_at >= ? OR created_at >= ?) ORDER BY id`, since.UTC(), since.UTC())
 	if err != nil {
 		return nil, err

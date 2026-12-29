@@ -221,7 +221,7 @@ func (s *Server) schedulesCancel(w http.ResponseWriter, req SchedulesRequest) {
 			return
 		}
 	}
-	if err := s.store.DisableSchedule(req.ID); err != nil {
+	if err := s.store.CancelSchedule(req.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

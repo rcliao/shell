@@ -404,6 +404,16 @@ func (s *Store) PauseSchedule(id int64, reason string) error {
 	return err
 }
 
+// CancelSchedule disables a schedule for good and clears an auto-pause reason:
+// the reason marks a row that still needs repair, and a cancelled one does not.
+// A closed goal keeps its reason, which says how the goal ended.
+func (s *Store) CancelSchedule(id int64) error {
+	_, err := s.db.Exec(`UPDATE schedules SET enabled = 0,
+		paused_reason = CASE WHEN paused_reason LIKE 'goal_%' THEN paused_reason ELSE '' END
+		WHERE id = ?`, id)
+	return err
+}
+
 // EnableScheduleFrom re-enables a schedule with next_run_at recomputed from NOW
 // forward and any auto-pause reason cleared. Missed occurrences are NEVER
 // replayed — a schedule paused for a week must not fire seven times on resume.

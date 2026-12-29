@@ -242,3 +242,23 @@ func TestScheduleCreateAllowsSelfPromptNotSelfNotify(t *testing.T) {
 		t.Errorf("notify to chat 0 returned %d, want 400: %v", code, out)
 	}
 }
+
+// Cancelling a schedule the scheduler had paused settles it: the pause reason
+// is what puts it on the heartbeat agenda.
+func TestCancelClearsAutoPause(t *testing.T) {
+	s, st := newSchedTestServer(t)
+	id := seedSchedule(t, st, "broken", time.Now().Add(time.Hour))
+	if err := st.PauseSchedule(id, store.PauseMissingChat); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-time.Hour)
+	if p, err := st.AutoPausedSchedulesSince(since); err != nil || len(p) != 1 {
+		t.Fatalf("before cancel: %+v, %v; want the paused schedule", p, err)
+	}
+	if code, out := postSchedules(t, s, map[string]any{"action": "cancel", "id": id}); code != http.StatusOK {
+		t.Fatalf("cancel returned %d: %v", code, out)
+	}
+	if p, err := st.AutoPausedSchedulesSince(since); err != nil || len(p) != 0 {
+		t.Errorf("after cancel: %+v, %v; want none", p, err)
+	}
+}

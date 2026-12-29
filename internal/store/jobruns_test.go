@@ -245,3 +245,40 @@ func TestRecordJobRun_LedgerAndLastSuccess(t *testing.T) {
 		t.Errorf("ledger should join the schedule label, got %q", runs[0].Label)
 	}
 }
+
+// Only a config error needs repair. A schedule that stopped with its project
+// or its goal was stopped on purpose.
+func TestAutoPausedSkipsDeliberateStops(t *testing.T) {
+	s, cleanup := newTestStore(t)
+	defer cleanup()
+	want := map[int64]bool{}
+	for reason, listed := range map[string]bool{
+		PauseInvalidCron: true, "invalid_event": true, PauseMissingChat: true,
+		"project_archived": false, "project_paused": false, "goal_done": false, "goal_cancelled": false,
+	} {
+		id, _, err := s.UpsertScheduleByKey(&Schedule{ChatID: 1, Label: reason, Message: reason, Schedule: "0 9 * * *",
+			Type: "cron", Mode: "notify", NextRunAt: time.Now().Add(time.Hour), Enabled: true, DedupKey: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PauseSchedule(id, reason); err != nil {
+			t.Fatal(err)
+		}
+		if listed {
+			want[id] = true
+		}
+	}
+	got, err := s.AutoPausedSchedulesSince(time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range got {
+		if !want[p.ID] {
+			t.Errorf("listed %q", p.Reason)
+		}
+		delete(want, p.ID)
+	}
+	if len(want) != 0 {
+		t.Errorf("not listed: %v", want)
+	}
+}
