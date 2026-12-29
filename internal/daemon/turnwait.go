@@ -59,33 +59,40 @@ func (w *turnWaiter) isStopped() bool {
 	}
 }
 
-// run calls turn when the session is free, with the time it waited. It returns
+// run calls turn when the session is free, with the time it waited. Free means
+// on two looks in a row: between two turns the session is free for a moment
+// while a reply is delivered and the next person's message, already queued in
+// the chat, is about to take it. That message goes first. run returns
 // process.ErrSessionBusy when the session stayed busy for the whole wait, and
 // errTurnWaitStopped when the daemon stops first.
 func (w *turnWaiter) run(key process.SessionKey, sender string, busy func() bool, turn func(waited time.Duration) (bridge.AgentResponse, error)) (bridge.AgentResponse, error) {
 	g, _ := w.gates.LoadOrStore(key, &sync.Mutex{})
 	gate := g.(*sync.Mutex)
 	start := time.Now()
-	for logged := false; ; {
+	for logged, sawFree := false, false; ; {
 		if w.isStopped() {
 			return bridge.AgentResponse{}, errTurnWaitStopped
 		}
+		free := false
 		if gate.TryLock() {
-			if !busy() {
+			free = !busy()
+			if free && sawFree {
 				resp, err := turn(time.Since(start))
 				gate.Unlock()
 				// Another turn can still take the session during the prework.
 				if !errors.Is(err, process.ErrSessionBusy) {
 					return resp, err
 				}
+				free = false
 			} else {
 				gate.Unlock()
 			}
 		}
-		if time.Since(start) >= w.max {
+		sawFree = free
+		if !free && time.Since(start) >= w.max {
 			return bridge.AgentResponse{}, fmt.Errorf("waited %s: %w", w.max, process.ErrSessionBusy)
 		}
-		if !logged {
+		if !free && !logged {
 			logged = true
 			slog.Info("turn waits for a busy session", "chat_id", key.ChatID, "thread_id", key.ThreadID, "sender", sender)
 		}

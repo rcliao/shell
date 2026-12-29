@@ -51,7 +51,7 @@ func TestRunTaskTurnChecksAgainAfterBusySession(t *testing.T) {
 		t.Error("turn ran for a closed task")
 		return bridge.AgentResponse{}, nil
 	})
-	if err != nil || looks != 3 {
+	if err != nil || looks != 4 {
 		t.Fatalf("looks=%d err=%v, want no turn and no error", looks, err)
 	}
 }

@@ -35,8 +35,25 @@ func TestTurnWaiterStartsOnceWhenFree(t *testing.T) {
 			}
 			return bridge.AgentResponse{Text: "hi"}, nil
 		})
-	if err != nil || resp.Text != "hi" || turns != 1 || looks != 10 {
+	if err != nil || resp.Text != "hi" || turns != 1 || looks != 11 {
 		t.Fatalf("resp=%q err=%v turns=%d looks=%d", resp.Text, err, turns, looks)
+	}
+}
+
+// Between two turns the session is free for a moment, and a person's message
+// that is already queued takes it next. The waiting turn must not jump it.
+func TestTurnWaiterLetsAQueuedMessageGoFirst(t *testing.T) {
+	states := []bool{true, false, true, false, false}
+	looks, startedAt := 0, 0
+	_, err := testWaiter(5*time.Second).run(testKey, "peer", func() bool {
+		looks++
+		return looks <= len(states) && states[looks-1]
+	}, func(time.Duration) (bridge.AgentResponse, error) {
+		startedAt = looks
+		return bridge.AgentResponse{}, nil
+	})
+	if err != nil || startedAt != len(states) {
+		t.Fatalf("err=%v started at look %d, want %d", err, startedAt, len(states))
 	}
 }
 
