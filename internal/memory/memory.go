@@ -2129,10 +2129,7 @@ func (m *Memory) ConsolidationCandidates(ctx context.Context, reflectResult *age
 			if err != nil || len(mems) == 0 {
 				continue
 			}
-			content := mems[0].Content
-			if len(content) > 150 {
-				content = content[:150] + "..."
-			}
+			content := truncateStr(mems[0].Content, 150)
 			samples = append(samples, fmt.Sprintf("  [%s]: %s", key, content))
 		}
 		if len(samples) >= 2 {
@@ -2350,10 +2347,7 @@ func (m *Memory) NoisyCandidates(ctx context.Context, agentNS string, chatID int
 				if n, ok := seen[sr.Memory.Key]; ok {
 					n.count++
 				} else {
-					content := sr.Memory.Content
-					if len(content) > 100 {
-						content = content[:100] + "..."
-					}
+					content := truncateStr(sr.Memory.Content, 100)
 					seen[sr.Memory.Key] = &noisy{key: sr.Memory.Key, content: content, imp: sr.Memory.Importance, count: 1}
 				}
 			}

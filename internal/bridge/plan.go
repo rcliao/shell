@@ -814,11 +814,7 @@ func (b *Bridge) formatPlanSummary(run *planRun) string {
 		icon := verdictIcon(r.Verdict)
 		sb.WriteString(fmt.Sprintf("%d. [%s] %s\n", i+1, icon, r.Task))
 		if r.Verdict == planner.VerdictNeedsHuman {
-			summary := r.Summary
-			if len(summary) > 500 {
-				summary = summary[:500] + "..."
-			}
-			sb.WriteString(fmt.Sprintf("   Reason: %s\n", summary))
+			sb.WriteString(fmt.Sprintf("   Reason: %s\n", truncateRunesTo(r.Summary, 500)))
 		}
 	}
 

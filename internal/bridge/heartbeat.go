@@ -119,10 +119,7 @@ func (b *Bridge) enrichHeartbeatPrompt(ctx context.Context, chatID int64, msg st
 					if t.FromAgent == t.ToAgent {
 						arrow = t.FromAgent + " (self)"
 					}
-					result := t.Result
-					if len(result) > 100 {
-						result = result[:100] + "..."
-					}
+					result := truncateRunesTo(t.Result, 100)
 					sb.WriteString(fmt.Sprintf("- %s %s (%s): %s → %s\n", icon, t.ID, arrow, t.Description, result))
 				}
 			}

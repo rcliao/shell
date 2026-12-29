@@ -228,14 +228,8 @@ func (b *Bridge) RememberResponse(ctx context.Context, chatID int64, rc *Reactio
 		return "Cannot remember: message not found.", nil
 	}
 	// Build a memory entry with both question and answer for context.
-	userPart := rc.UserMessage
-	if len(userPart) > 200 {
-		userPart = userPart[:200] + "..."
-	}
-	botPart := rc.BotResponse
-	if len(botPart) > 500 {
-		botPart = botPart[:500] + "..."
-	}
+	userPart := truncateRunesTo(rc.UserMessage, 200)
+	botPart := truncateRunesTo(rc.BotResponse, 500)
 	content := fmt.Sprintf("Q: %s\nA: %s", userPart, botPart)
 	if err := b.memory.Remember(ctx, chatID, content, ""); err != nil {
 		return "", fmt.Errorf("remember: %w", err)
