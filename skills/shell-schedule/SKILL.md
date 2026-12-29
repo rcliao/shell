@@ -82,7 +82,7 @@ and re-create rather than telling the user it's set.
 
 ## Options
 
-- `--at <datetime>` — when the one-shot fires. Accepted: RFC3339, `"2026-07-23 21:00"` (local to tz), or bare `"21:00"` = the NEXT occurrence (today if still ahead, else tomorrow). Past date-times are rejected with an error — fix the time and retry, never assume it was created.
+- `--at <datetime>` — when the one-shot fires. Accepted: RFC3339, `"2026-07-23 21:00"` (local to tz), or bare `"21:00"` = the NEXT occurrence (today if still ahead, else tomorrow), or `"+30m"` / `"+1h30m"` from now (hours and minutes, rounded up to the full minute). Past date-times are rejected with an error — fix the time and retry, never assume it was created.
 - `--expr <cron>` — cron expression or alias (@daily, @hourly, @weekly, @monthly)
 - `--message <text>` — schedule message/label
 - `--tz <timezone>` — timezone override (default: scheduler timezone)
