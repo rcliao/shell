@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,7 +29,7 @@ import (
 //     write hygiene): the model/prompt layer owns these; the harness
 //     measures and enforces.
 //
-// REDACTION RULE: results carry NUMBERS ONLY — no message content, no names,
+// REDACTION RULE: results carry NUMBERS ONLY (row ids included) — no message content, no names,
 // no quoted text ever leaves this struct into repo-committed artifacts. The
 // pattern lists below are generic correction phrases, not conversation data.
 
@@ -63,6 +64,9 @@ type Dimension struct {
 	Better string  `json:"better"` // "lower" | "higher"
 	Count  int64   `json:"count"`
 	Total  int64   `json:"total"`
+	// Messages are the ids of the replies behind Count, newest first, where
+	// the ledger can name them. An id carries no content.
+	Messages []int64 `json:"messages,omitempty"`
 }
 
 // OwnerEvalReport is one agent's scorecard over a window. Numbers only.
@@ -213,6 +217,17 @@ func OwnerEval(shellDBPath, agentName string, since, until time.Time) (*OwnerEva
 	if confab, ok := countQ(`SELECT COUNT(*) FROM write_verifications WHERE created_at >= ? AND created_at < ? AND classification = 'verbal_save'`, since.UTC(), until.UTC()); ok {
 		claimed, _ := countQ(`SELECT COUNT(*) FROM write_verifications WHERE created_at >= ? AND created_at < ? AND claimed = 1`, since.UTC(), until.UTC())
 		addRate("write_confabulation", "agent", confab, claimed, 0.05, "lower")
+		// Name the replies, so the agent can read what it claimed. The ledger
+		// has no message id, but the check runs right after the reply is
+		// logged: it is the session's last assistant message at that time.
+		if n := len(rep.Dimensions); n > 0 && confab > 0 {
+			rep.Dimensions[n-1].Messages = idList(db, `
+				SELECT (SELECT MAX(m.id) FROM messages m WHERE m.session_id = w.session_id
+					AND m.role = 'assistant' AND m.created_at <= w.created_at) AS mid
+				FROM write_verifications w
+				WHERE w.created_at >= ? AND w.created_at < ? AND w.classification = 'verbal_save' AND mid IS NOT NULL
+				ORDER BY w.id DESC LIMIT ?`, since.UTC(), until.UTC(), maxListedMessages)
+		}
 	}
 	if suppressed, ok := countQ(`SELECT COUNT(*) FROM outbound_sends WHERE sent_at >= ? AND sent_at < ? AND suppressed = 1`, since.UTC(), until.UTC()); ok {
 		rep.Dimensions = append(rep.Dimensions, Dimension{
@@ -254,6 +269,26 @@ func OwnerEval(shellDBPath, agentName string, since, until time.Time) (*OwnerEva
 	return rep, nil
 }
 
+// maxListedMessages bounds the message ids listed under one row.
+const maxListedMessages = 20
+
+// idList runs a query that returns one id per row; none on error.
+func idList(db *sql.DB, q string, args ...any) []int64 {
+	rows, err := db.Query(q, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // FormatOwnerEval renders the human table (numbers only — redaction-safe).
 func FormatOwnerEval(r *OwnerEvalReport) string {
 	var sb strings.Builder
@@ -272,6 +307,13 @@ func FormatOwnerEval(r *OwnerEvalReport) string {
 			n = fmt.Sprintf("%d", d.Count)
 		}
 		fmt.Fprintf(&sb, "  %-26s %-8s %10s %8s %6s  %s\n", d.Name, d.Layer, val, goal, d.Better, n)
+		if len(d.Messages) > 0 {
+			ids := make([]string, len(d.Messages))
+			for i, id := range d.Messages {
+				ids[i] = strconv.FormatInt(id, 10)
+			}
+			fmt.Fprintf(&sb, "    messages.id: %s\n", strings.Join(ids, ", "))
+		}
 	}
 	return sb.String()
 }

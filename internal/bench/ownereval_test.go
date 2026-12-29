@@ -1,6 +1,15 @@
 package bench
 
-import "testing"
+import (
+	"database/sql"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rcliao/shell/internal/store"
+)
 
 // Detector patterns must catch owner-correction phrasing SHAPES and stay
 // quiet on ordinary chat. Fixtures are SYNTHETIC — no real conversation
@@ -77,5 +86,68 @@ func TestOwnerEvalDetectors(t *testing.T) {
 		if !photoExpiredRe.MatchString(s) {
 			t.Fatalf("photo-expired detector missed: %q", s)
 		}
+	}
+}
+
+// The write_confabulation row names the replies that claimed a save.
+func TestOwnerEvalListsFlaggedMessages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shell.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msg := func(id, session int, role, at string) {
+		t.Helper()
+		exec(`INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, 'x', ?)`, id, session, role, "2026-01-02 "+at)
+	}
+	check := func(session int, class, at string) {
+		t.Helper()
+		exec(`INSERT INTO write_verifications (chat_id, session_id, classification, claimed, created_at) VALUES (1, ?, ?, 1, ?)`, session, class, at)
+	}
+	for _, s := range []int{1, 2} {
+		exec(`INSERT INTO sessions (id, chat_id, claude_session_id, message_thread_id) VALUES (?, ?, ?, 0)`, s, s, s)
+	}
+	msg(1, 1, "user", "10:00:00")
+	msg(2, 1, "assistant", "10:00:10") // claimed, not saved
+	msg(3, 2, "assistant", "10:00:11") // another chat
+	msg(4, 1, "user", "10:00:12")
+	msg(5, 1, "assistant", "10:05:00") // saved
+	msg(6, 2, "assistant", "11:00:00") // claimed, not saved
+	check(1, "verbal_save", "2026-01-02 10:00:12")
+	check(1, "verified_write", "2026-01-02 10:05:00")
+	check(2, "verbal_save", "2026-01-02 11:00:00")
+	check(2, "verbal_save", "2025-12-01 09:00:00") // before the window
+
+	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	rep, err := OwnerEval(path, "test", day, day.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range rep.Dimensions {
+		want := []int64(nil)
+		if d.Name == "write_confabulation" {
+			want = []int64{6, 2}
+			if d.Count != 2 || d.Total != 3 {
+				t.Errorf("write_confabulation = %d/%d, want 2/3", d.Count, d.Total)
+			}
+		}
+		if !reflect.DeepEqual(d.Messages, want) {
+			t.Errorf("%s messages = %v, want %v", d.Name, d.Messages, want)
+		}
+	}
+	if out := FormatOwnerEval(rep); !strings.Contains(out, "\n    messages.id: 6, 2\n") {
+		t.Errorf("scorecard does not list the messages:\n%s", out)
 	}
 }
