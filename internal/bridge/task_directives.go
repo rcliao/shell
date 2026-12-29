@@ -70,11 +70,7 @@ func (b *Bridge) parseTaskDirectives(chatID int64, response string) string {
 		}
 		slog.Info("task completed via directive", "id", taskID, "by", b.agentBotUsername)
 
-		preview := result
-		if len(preview) > 100 {
-			preview = preview[:100] + "..."
-		}
-		return "(task " + taskID + " completed: " + preview + ")"
+		return "(task " + taskID + " completed: " + truncateRunesTo(result, 100) + ")"
 	})
 
 	// Parse [task-status id=... status=...] — update task status.

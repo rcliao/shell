@@ -287,3 +287,26 @@ func TestTaskNoticesGoToOpsThread(t *testing.T) {
 		}
 	}
 }
+
+// The notices in chat are cut by characters: cut by bytes, a Chinese text can
+// end in half a character.
+func TestTaskNoticesCutWholeCharacters(t *testing.T) {
+	s, _ := newTaskServer(t)
+	var sent []string
+	s.notify = func(_, _ int64, msg string) error { sent = append(sent, msg); return nil }
+	long := "a" + strings.Repeat("字", 100)
+	_, out := postTask(t, s, map[string]any{"action": "create", "to": "beta", "description": long, "chat_id": 5})
+	id, _ := out["task_id"].(string)
+	s.botUsername = "beta_bot"
+	if code, out := postTask(t, s, map[string]any{"action": "complete", "task_id": id, "result": long}); code != http.StatusOK {
+		t.Fatalf("complete returned %d: %v", code, out)
+	}
+	if len(sent) != 2 {
+		t.Fatalf("sent %d notices, want 2: %q", len(sent), sent)
+	}
+	for _, msg := range sent {
+		if !strings.HasSuffix(msg, ": a"+strings.Repeat("字", 79)+"...") {
+			t.Errorf("notice is not cut to 80 whole characters: %q", msg)
+		}
+	}
+}

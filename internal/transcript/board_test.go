@@ -187,3 +187,10 @@ func TestRecentTasksByLastChange(t *testing.T) {
 		t.Errorf("got %+v, %v; want sql-format, finished-now", got, err)
 	}
 }
+
+func TestPendingTasksCutWholeCharacters(t *testing.T) {
+	out := FormatPendingTasksForAgent([]Task{{ID: "t1", FromAgent: "a", ToAgent: "b", Description: "x" + strings.Repeat("字", 250)}})
+	if !strings.Contains(out, ": x"+strings.Repeat("字", 199)+"...") {
+		t.Errorf("description is not cut to 200 whole characters: %q", out)
+	}
+}
