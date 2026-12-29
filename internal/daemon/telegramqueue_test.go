@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,13 +41,21 @@ func TestInterruptedTelegramTurnIsReplayedThroughTheSink(t *testing.T) {
 	sched := scheduler.New(scheduler.NewStoreAdapter(st), nil, nil, "UTC")
 	sched.SetQueue(scheduler.NewStoreAdapter(st), owner)
 
+	var mu sync.Mutex // the worker writes these, the test reads them
 	var sent []string
 	var sentChat, sentThread int64
 	wireTelegramQueue(sched, func(c, th int64, text string) error {
+		mu.Lock()
+		defer mu.Unlock()
 		sentChat, sentThread = c, th
 		sent = append(sent, text)
 		return nil
 	})
+	sentCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(sent)
+	}
 
 	var sawText string
 	var sawAttempt int
@@ -69,11 +78,13 @@ func TestInterruptedTelegramTurnIsReplayedThroughTheSink(t *testing.T) {
 	go sched.RunWorkers(ctx)
 
 	deadline := time.Now().Add(10 * time.Second)
-	for len(sent) == 0 && time.Now().Before(deadline) {
+	for sentCount() == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	cancel()
 
+	mu.Lock()
+	defer mu.Unlock()
 	if len(sent) != 1 {
 		t.Fatalf("sent %d messages, want exactly 1 — the interrupted turn was %s",
 			len(sent), map[bool]string{true: "dropped", false: "duplicated"}[len(sent) == 0])
