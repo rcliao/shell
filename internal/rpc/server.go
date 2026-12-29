@@ -586,6 +586,11 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sched.NextRunAt = t.UTC()
+		if _, ok := relativeAt(req.At); ok {
+			// The expression is part of the dedup key. "+30m" asked for again
+			// later is a new reminder, so store the time it means.
+			sched.Schedule = t.Format(time.RFC3339)
+		}
 
 	case "cron":
 		if s.cronParse == nil {
@@ -673,15 +678,33 @@ func (s *Server) previewRuns(sched *store.Schedule, loc *time.Location, n int) [
 	return out
 }
 
+// relativeAt reads a time given as an offset from now ("+30m", "+1h30m").
+func relativeAt(at string) (time.Duration, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(at), "+")
+	if !ok {
+		return 0, false
+	}
+	d, err := time.ParseDuration(rest)
+	return d, err == nil && d > 0
+}
+
 // parseOnceAt resolves a one-shot schedule's --at value. Accepts the formats
 // agents actually send (observed 400s in the rpc_calls ledger, V2-H49):
 // RFC3339, "2006-01-02T15:04[:05]", "2006-01-02 15:04[:05]", and bare
 // "15:04[:05]" (resolved to the NEXT occurrence in loc — today if still
-// ahead, else tomorrow). Rejects times in the past with an actionable
+// ahead, else tomorrow), and "+30m" or "+1h30m" from now, rounded up to the
+// full minute. Rejects times in the past with an actionable
 // message instead of silently creating a reminder that never fires.
 func parseOnceAt(at string, loc *time.Location, now time.Time) (time.Time, error) {
 	if at == "" {
-		return time.Time{}, fmt.Errorf("at is required for type=once; accepted formats: RFC3339, \"2006-01-02 15:04\", or \"15:04\" for the next occurrence")
+		return time.Time{}, fmt.Errorf("at is required for type=once; accepted formats: RFC3339, \"2006-01-02 15:04\", \"15:04\" for the next occurrence, or \"+30m\" from now")
+	}
+	if d, ok := relativeAt(at); ok {
+		t := now.Add(d).In(loc)
+		if whole := t.Truncate(time.Minute); !whole.Equal(t) {
+			t = whole.Add(time.Minute)
+		}
+		return t, nil
 	}
 	var t time.Time
 	var err error
@@ -710,7 +733,7 @@ func parseOnceAt(at string, loc *time.Location, now time.Time) (time.Time, error
 		}
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid at time %q; accepted formats: RFC3339 (2026-07-23T21:00:00-07:00), \"2006-01-02 15:04\" (local to tz), or bare \"15:04\" for the next occurrence", at)
+		return time.Time{}, fmt.Errorf("invalid at time %q; accepted formats: RFC3339 (2026-07-23T21:00:00-07:00), \"2006-01-02 15:04\" (local to tz), bare \"15:04\" for the next occurrence, or \"+30m\" / \"+2h\" from now", at)
 	}
 	// A fully-dated time in the past would be saved and never fire — reject
 	// loudly so the agent corrects it instead of the user losing a reminder.

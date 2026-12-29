@@ -307,7 +307,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			"action":        prop("string", "create (default), list, describe, cancel, trigger, queue, progress, done"),
 			"id":            prop("integer", "Schedule id — required for describe, cancel, trigger"),
 			"message":       prop("string", "What to say or do when it fires (required for create)"),
-			"at":            prop("string", "One-shot time, e.g. '2026-08-01 09:00' or '+30m' (create)"),
+			"at":            prop("string", "One-shot time, e.g. '2026-08-01 09:00', '21:00' (next occurrence) or '+30m' (from now) (create)"),
 			"cron":          prop("string", "Cron expression for a recurring schedule (create)"),
 			"mode":          prop("string", "notify = send the message verbatim; prompt = run it as a turn. Default notify."),
 			"tz":            prop("string", "Timezone override; defaults to the agent's configured zone"),

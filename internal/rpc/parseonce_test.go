@@ -67,6 +67,27 @@ func TestParseOnceAt(t *testing.T) {
 		}
 	})
 
+	t.Run("relative time counts from now", func(t *testing.T) {
+		now := now.Add(20 * time.Second)
+		for at, want := range map[string]string{
+			"+30m": "10:31", "+2h": "12:01", "+1h30m": "11:31", " +30m ": "10:31",
+		} {
+			got, err := parseOnceAt(at, la, now)
+			if err != nil {
+				t.Errorf("%q: %v", at, err)
+				continue
+			}
+			if got.Format("15:04:05") != want+":00" {
+				t.Errorf("%q = %v, want %s, the next full minute", at, got, want)
+			}
+		}
+		for _, at := range []string{"+0m", "+-5m", "+", "+soon", "30m"} {
+			if got, err := parseOnceAt(at, la, now); err == nil || !strings.Contains(err.Error(), "+30m") {
+				t.Errorf("%q = %v, %v; want an error that shows the relative form", at, got, err)
+			}
+		}
+	})
+
 	t.Run("garbage rejected with format list", func(t *testing.T) {
 		_, err := parseOnceAt("tonight", la, now)
 		if err == nil {
