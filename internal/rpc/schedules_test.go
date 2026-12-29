@@ -243,6 +243,26 @@ func TestScheduleCreateAllowsSelfPromptNotSelfNotify(t *testing.T) {
 	}
 }
 
+// Cancelling a schedule the scheduler had paused settles it: the pause reason
+// is what puts it on the heartbeat agenda.
+func TestCancelClearsAutoPause(t *testing.T) {
+	s, st := newSchedTestServer(t)
+	id := seedSchedule(t, st, "broken", time.Now().Add(time.Hour))
+	if err := st.PauseSchedule(id, store.PauseMissingChat); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-time.Hour)
+	if p, err := st.AutoPausedSchedulesSince(since); err != nil || len(p) != 1 {
+		t.Fatalf("before cancel: %+v, %v; want the paused schedule", p, err)
+	}
+	if code, out := postSchedules(t, s, map[string]any{"action": "cancel", "id": id}); code != http.StatusOK {
+		t.Fatalf("cancel returned %d: %v", code, out)
+	}
+	if p, err := st.AutoPausedSchedulesSince(since); err != nil || len(p) != 0 {
+		t.Errorf("after cancel: %+v, %v; want none", p, err)
+	}
+}
+
 // A relative time is stored as the clock time it means. Stored as "+30m", a
 // second identical request would match the first row and report the wrong time.
 func TestCreateRelativeOnce(t *testing.T) {

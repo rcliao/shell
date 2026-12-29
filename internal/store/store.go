@@ -109,7 +109,8 @@ type Schedule struct {
 	DedupKey string
 	// PausedReason is machine-readable and non-empty only when the scheduler
 	// auto-paused the row after an unrecoverable config error
-	// (invalid_cron | invalid_interval | no_next_run | missing_chat).
+	// (invalid_cron | invalid_interval | no_next_run | missing_chat). A stop with its
+	// project or goal records project_* or goal_* here.
 	PausedReason string
 	// ExpectedNextAt is the EXACT next occurrence, before firing jitter.
 	// next_run_at carries the jittered moment; this column carries the truth
