@@ -4,11 +4,26 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/rcliao/shell/internal/process"
 )
 
 // ActiveTurns reports how many HandleMessageStreaming calls are in flight.
 func (b *Bridge) ActiveTurns() int {
 	return int(b.turnCount.Load())
+}
+
+// SessionBusy reports whether the session of a chat thread is running a turn.
+// It is cheap, so a caller that can wait asks before it starts a turn. The
+// answer can be out of date by the time the turn reaches the session.
+func (b *Bridge) SessionBusy(chatID, threadID int64) bool {
+	key := process.SessionKey{ChatID: chatID, ThreadID: threadID}
+	for _, s := range b.proc.ListSessions() {
+		if s.Key() == key {
+			return s.Status == process.StatusBusy
+		}
+	}
+	return false
 }
 
 // HoldRestart keeps a graceful restart waiting until release is called. Whoever

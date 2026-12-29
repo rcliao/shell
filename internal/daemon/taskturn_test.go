@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/rcliao/shell/internal/bridge"
-	"github.com/rcliao/shell/internal/process"
 	"github.com/rcliao/shell/internal/transcript"
 )
 
@@ -25,9 +24,9 @@ func TestRunTaskTurnSkipsClosedTasks(t *testing.T) {
 	}
 	for _, c := range cases {
 		runs := 0
-		err := runTaskTurn("t1", func(string) (*transcript.Task, error) {
+		err := runTaskTurn(testWaiter(time.Second), "t1", func() bool { return false }, func(string) (*transcript.Task, error) {
 			return &transcript.Task{Status: c.status}, c.err
-		}, func() (bridge.AgentResponse, error) {
+		}, func(time.Duration) (bridge.AgentResponse, error) {
 			runs++
 			return bridge.AgentResponse{}, nil
 		})
@@ -37,20 +36,22 @@ func TestRunTaskTurnSkipsClosedTasks(t *testing.T) {
 	}
 }
 
+// The task is closed while its turn waits for the session.
 func TestRunTaskTurnChecksAgainAfterBusySession(t *testing.T) {
-	saved := busySleep
-	defer func() { busySleep = saved }()
-	status := transcript.TaskPending
-	busySleep = func(time.Duration) { status = transcript.TaskCompleted }
-
-	runs := 0
-	err := runTaskTurn("t1", func(string) (*transcript.Task, error) {
+	status, looks := transcript.TaskPending, 0
+	err := runTaskTurn(testWaiter(5*time.Second), "t1", func() bool {
+		if looks++; looks < 3 {
+			return true
+		}
+		status = transcript.TaskCompleted
+		return false
+	}, func(string) (*transcript.Task, error) {
 		return &transcript.Task{Status: status}, nil
-	}, func() (bridge.AgentResponse, error) {
-		runs++
-		return bridge.AgentResponse{}, process.ErrSessionBusy
+	}, func(time.Duration) (bridge.AgentResponse, error) {
+		t.Error("turn ran for a closed task")
+		return bridge.AgentResponse{}, nil
 	})
-	if err != nil || runs != 1 {
-		t.Fatalf("runs=%d err=%v, want one attempt and no error", runs, err)
+	if err != nil || looks != 3 {
+		t.Fatalf("looks=%d err=%v, want no turn and no error", looks, err)
 	}
 }
