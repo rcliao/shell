@@ -262,3 +262,23 @@ func TestCancelClearsAutoPause(t *testing.T) {
 		t.Errorf("after cancel: %+v, %v; want none", p, err)
 	}
 }
+
+// A relative time is stored as the clock time it means. Stored as "+30m", a
+// second identical request would match the first row and report the wrong time.
+func TestCreateRelativeOnce(t *testing.T) {
+	s, st := newSchedTestServer(t)
+	code, out := postSchedule(t, s, map[string]any{"chat_id": 5, "type": "once", "message": "m", "at": "+30m"})
+	if code != http.StatusOK {
+		t.Fatalf("create returned %d: %v", code, out)
+	}
+	sc, err := st.GetScheduleByID(int64(out["id"].(float64)))
+	if err != nil || sc == nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if d := time.Until(sc.NextRunAt); d < 29*time.Minute || d > 31*time.Minute {
+		t.Errorf("next run in %s, want about 30m", d)
+	}
+	if at, err := time.Parse(time.RFC3339, sc.Schedule); err != nil || !at.Equal(sc.NextRunAt) {
+		t.Errorf("stored expression %q, want the time of the next run (%s)", sc.Schedule, sc.NextRunAt)
+	}
+}
