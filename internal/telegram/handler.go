@@ -2335,6 +2335,7 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 		switch e := ev.(type) {
 		case process.TurnStarted:
 			waiting.Store(false)
+			h.setTurnWaiting(lockKey, false)
 		case process.TextDelta:
 			// First real words: the placeholder's job is over.
 			stopThinking()
@@ -2363,8 +2364,9 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	// poller ctx is cancelled to stop new updates, but in-flight turns must
 	// run to completion (the whole point of draining).
 	turnCtx := bridge.WithSessionWait(bridge.WithTelegramMsgID(context.WithoutCancel(ctx), msg.ID), func() {
-		setReaction(ctx, b, msg.Chat.ID, msg.ID, "🕐")
 		waiting.Store(true)
+		h.setTurnWaiting(lockKey, true)
+		setReaction(ctx, b, msg.Chat.ID, msg.ID, "🕐")
 	})
 	resp, err := h.bridge.HandleMessageStreamingEvents(turnCtx, msg.Chat.ID, threadID, text, senderName, images, pdfs, onEvent)
 
