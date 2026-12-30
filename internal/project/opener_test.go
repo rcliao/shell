@@ -92,3 +92,11 @@ func TestRefreshOpenerOwnSummary(t *testing.T) {
 		t.Fatalf("posted %d, summary edits %v", len(f.posted), f.summEdit)
 	}
 }
+
+func TestOpenerQuotesNewestDecisions(t *testing.T) {
+	doc := "## 決定\n\n- 2026-11-01 OLD " + strings.Repeat("x", 500) + "\n- 2026-11-02 NEW " + strings.Repeat("y", 500) + "\n"
+	got := OpenerText(store.Project{Title: "T"}, doc, time.Now())
+	if !strings.Contains(got, "NEW") || strings.Contains(got, "OLD") || !strings.Contains(got, "1 older") {
+		t.Errorf("opener:\n%s", got)
+	}
+}

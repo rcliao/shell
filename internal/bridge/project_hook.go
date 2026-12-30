@@ -151,10 +151,19 @@ func (b *Bridge) renderScopedProject(own store.Project, others []string, header,
 		for _, h := range []string{docDecisionsHeading, docToDecideHeading, docStatusHeading} {
 			if body := docSection(doc, h); body != "" {
 				quote := truncateRunesTo(body, projectSectionMax)
-				sb.WriteString("\n" + h + ":\n" + quote)
+				note := ""
 				if quote != body {
-					sb.WriteString(docCutNote)
+					note = docCutNote
 				}
+				if h == docDecisionsHeading {
+					var dropped int
+					var cut bool
+					quote, dropped, cut = CutDecisions(body, projectSectionMax)
+					if cut && dropped > 0 {
+						note = fmt.Sprintf("\n(cut here; %d dated entries not shown; read the doc for them)", dropped)
+					}
+				}
+				sb.WriteString("\n" + h + ":\n" + quote + note)
 			}
 		}
 	}
