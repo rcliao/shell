@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/store"
 )
 
@@ -24,7 +25,7 @@ var openerSections = []struct {
 	max     int
 }{
 	{"目標", 300},
-	{"決定", 700},
+	{DecisionsSection, 700},
 	{ToDecideSection, 700},
 }
 
@@ -49,7 +50,12 @@ func OpenerText(p store.Project, doc string, now time.Time) string {
 			continue
 		}
 		body := strings.Join(bodies, "\n")
-		if r := []rune(body); len(r) > s.max {
+		if s.heading == DecisionsSection {
+			quote, dropped, _ := bridge.CutDecisions(body, s.max)
+			if body = quote; dropped > 0 {
+				body += fmt.Sprintf("\n… (%d older not shown)", dropped)
+			}
+		} else if r := []rune(body); len(r) > s.max {
 			body = string(r[:s.max]) + "…"
 		}
 		fmt.Fprintf(&b, "\n\n**%s**\n%s", s.heading, body)

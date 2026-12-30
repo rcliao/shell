@@ -1073,7 +1073,11 @@ and replies in the thread.
 whose id is the project's `message_thread_id` — the turn gets a scoped
 `[Project]` block: that project alone, plus the 決定 (decisions), 待決定
 (open questions) and 現況 (checked facts) sections quoted from its doc, each
-cut at 1500 characters with a note to read the doc. The thread id decides; nothing
+cut at 1500 characters with a note to read the doc. An over-long 決定 is not
+cut from the end: `bridge.CutDecisions` keeps the undated text at its top and
+then whole dated entries, newest first whatever order the doc uses, and says
+how many were left out; undated text longer than the cap is itself cut and
+leaves no room for entries. The post summary below uses the same rule. The thread id decides; nothing
 is classified. Anywhere else the turn gets the chat-wide `[Projects]` list.
 Two projects claiming one thread is ambiguous and falls back to the list.
 
