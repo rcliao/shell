@@ -1058,8 +1058,9 @@ and replies in the thread.
 
 **Focus: what a turn sees.** In a project's own thread — a group forum topic
 whose id is the project's `message_thread_id` — the turn gets a scoped
-`[Project]` block: that project alone, plus the 決定 (decisions) and 待決定
-(open questions) sections quoted from its doc. The thread id decides; nothing
+`[Project]` block: that project alone, plus the 決定 (decisions), 待決定
+(open questions) and 現況 (checked facts) sections quoted from its doc, each
+cut at 1500 characters with a note to read the doc. The thread id decides; nothing
 is classified. Anywhere else the turn gets the chat-wide `[Projects]` list.
 Two projects claiming one thread is ambiguous and falls back to the list.
 
