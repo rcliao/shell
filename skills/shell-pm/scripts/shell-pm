@@ -11,6 +11,7 @@ NAME=""
 CMD=""
 DIR=""
 NOTIFY="false"
+KEEP="false"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
     --cmd)  CMD="$2"; shift 2 ;;
     --dir)  DIR="$2"; shift 2 ;;
     --notify-on-exit) NOTIFY="true"; shift ;;
+    --keep-running) KEEP="true"; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -30,7 +32,7 @@ fi
 # Build the JSON body. The values go to python through the environment, never
 # into its source or a JSON template: pasted in, a quote broke the call and a
 # backslash changed the text.
-BODY=$(P_ACTION="$ACTION" P_NAME="$NAME" P_CMD="$CMD" P_DIR="$DIR" P_NOTIFY="$NOTIFY" \
+BODY=$(P_ACTION="$ACTION" P_NAME="$NAME" P_CMD="$CMD" P_DIR="$DIR" P_NOTIFY="$NOTIFY" P_KEEP="$KEEP" \
   P_CHAT_ID="${SHELL_CHAT_ID:-0}" P_THREAD_ID="${SHELL_MESSAGE_THREAD_ID:-0}" python3 -c '
 import json, os
 env = os.environ
@@ -38,6 +40,7 @@ print(json.dumps({
     "action": env["P_ACTION"], "name": env["P_NAME"], "command": env["P_CMD"], "dir": env["P_DIR"],
     "chat_id": int(env["P_CHAT_ID"]), "message_thread_id": int(env["P_THREAD_ID"]),
     "notify_on_exit": env["P_NOTIFY"] == "true",
+    "keep_running": env["P_KEEP"] == "true",
 }))
 ')
 

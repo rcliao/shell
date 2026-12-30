@@ -71,6 +71,9 @@ start it with notify_on_exit=true: when it exits you get a turn in this chat
 with its exit code and last output lines, and you tell the chat the outcome
 then. Have the job write its result to a file; do not make the job message
 the chat itself, and do not poll it. Leave notify_on_exit off for servers.
+A daemon restart ends every process. For one that should always run (a sync,
+a watcher), start it with keep_running=true: the next daemon starts it again,
+until you stop or remove it.
 A started process can reach the bridge (shell-relay and the other skill
 scripts work inside it).
 
@@ -216,6 +219,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			"command":        prop("string", "Shell command to run (required for start)"),
 			"dir":            prop("string", "Working directory (optional, for start)"),
 			"notify_on_exit": prop("boolean", "For start: when the process exits, give you a turn in this chat with its exit code and last output lines. Use for jobs that finish; leave off for servers."),
+			"keep_running":   prop("boolean", "For start: start the process again after a daemon restart, until you stop or remove it. For a sync, watcher or server that should always run; not together with notify_on_exit."),
 		}),
 	}, func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 		var p struct {
@@ -224,6 +228,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			Command string `json:"command"`
 			Dir     string `json:"dir"`
 			Notify  bool   `json:"notify_on_exit"`
+			Keep    bool   `json:"keep_running"`
 		}
 		if err := unmarshalArgs(req, &p); err != nil {
 			return errResult(err.Error()), nil
@@ -243,6 +248,7 @@ func registerTools(server *gomcp.Server, client *rpcClient) {
 			"chat_id":           currentChatID(),
 			"message_thread_id": thread,
 			"notify_on_exit":    p.Notify,
+			"keep_running":      p.Keep,
 		})
 		if err != nil {
 			return errResult(err.Error()), nil

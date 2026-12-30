@@ -1,7 +1,7 @@
 ---
 name: shell-pm
 description: Manage background processes (start, stop, list, logs)
-usage: scripts/shell-pm <start|stop|list|logs|remove> [--name N] [--cmd CMD] [--dir D] [--notify-on-exit]
+usage: scripts/shell-pm <start|stop|list|logs|remove> [--name N] [--cmd CMD] [--dir D] [--notify-on-exit | --keep-running]
 allowed-tools: Bash
 ---
 
@@ -17,6 +17,9 @@ scripts/shell-pm start --name myserver --cmd "node server.js" --dir /path/to/app
 
 # Start a job that finishes, and get a turn in this chat when it exits
 scripts/shell-pm start --name build --cmd "./run.sh" --dir /path/to/job --notify-on-exit
+
+# Start a process that should always run: the next daemon starts it again
+scripts/shell-pm start --name sync --cmd "./sync --every 5" --dir /path/to/tool --keep-running
 
 # List all processes
 scripts/shell-pm list
@@ -41,6 +44,15 @@ restarts while the job runs, you get a turn saying it did not finish.
 
 A started process has `SHELL_BRIDGE_SOCK`, `SHELL_CHAT_ID` and
 `SHELL_MESSAGE_THREAD_ID` set, so skill scripts work inside it.
+
+## Processes that should always run
+
+A daemon restart ends every process. With `--keep-running` the next daemon
+starts it again with the same command and directory, until you `stop` or
+`remove` it. It gets one try per daemon start, and a crash in between is not
+restarted. `list` names these processes in its last line. A new start under
+the same name replaces the old one. It cannot be combined with
+`--notify-on-exit`.
 
 ## Web app workflow
 

@@ -1684,6 +1684,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// restore, which replaces session objects.
 	if d.rpcServer != nil {
 		d.rpcServer.ReportInterruptedPM()
+		// In the background: ending a process a killed daemon left behind
+		// can take some seconds.
+		go d.rpcServer.RestartKeptPM()
 	}
 
 	// Agent-hosted apps: report page events the previous daemon left

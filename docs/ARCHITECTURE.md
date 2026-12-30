@@ -104,7 +104,7 @@ natively through the MCP protocol — no Bash intermediary.
 ```
 Claude CLI ──MCP stdio──► shell mcp ──HTTP──► bridge RPC (Unix socket)
                                               │
-  shell_pm     → POST /pm     → pmMgr.Start/Stop/List (start: chat env for the child; notify_on_exit → exit turn)
+  shell_pm     → POST /pm     → pmMgr.Start/Stop/List (start: chat env for the child; notify_on_exit → exit turn; keep_running → started again after a restart)
   shell_tunnel → POST /tunnel → tunnelMgr.Start/Stop/List
   shell_relay  → POST /relay  → bot.SendText/SendPhoto + bridge session
   shell_browser → POST /browser → browserMgr.Open/Cancel/Status (when "browser.enabled")
@@ -389,7 +389,20 @@ Delivery rules:
   turn, and is removed only after the turn is delivered. A restart while the
   turn waits on a busy session delivers it at the next start.
 
-Not covered: the job's cost is in no ledger, and the process list itself is
+**`keep_running`** (`internal/rpc/pmkeep.go`) is for a process that should
+always run, such as a sync. Its name, command, directory and chat have a row in
+`<agent home>/pm-keep.json`, and the next daemon starts it again.
+
+- One try per daemon start. A process that cannot start is logged and keeps its
+  row. A crash while the daemon runs is not restarted.
+- `stop` and `remove` delete the row; a new start under the name replaces it.
+- A daemon that was killed leaves its processes alive. The row holds the pid and
+  the process start time, so the next start ends that run first and two never
+  run at once. As with `stop`, only the process itself is ended: a command that
+  makes `sh` fork (`a; b`) can leave a child.
+- It cannot be combined with `notify_on_exit`.
+
+Not covered: the job's cost is in no ledger, and the list of other processes is
 still in memory (`docs/SPIKE-BACKGROUND-JOBS.md`, option B).
 
 ## Agent-hosted apps (`shell_app`)
