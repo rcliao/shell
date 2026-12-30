@@ -287,6 +287,8 @@ type fakeAgent struct {
 	interruptErr error
 	// busyFirst refuses the first send as a busy session.
 	busyFirst bool
+	// closing refuses every send, as after KillAll.
+	closing bool
 	// stopIgnored accepts an interrupt that changes nothing: the turn was
 	// already finishing.
 	stopIgnored bool
@@ -327,6 +329,9 @@ func (a *fakeAgent) Send(ctx context.Context, req process.AgentRequest, on proce
 	})
 }
 func (a *fakeAgent) SendEvents(ctx context.Context, req process.AgentRequest, emit process.EventFunc) (process.SendResult, error) {
+	if a.closing {
+		return process.SendResult{}, process.ErrShuttingDown
+	}
 	a.mu.Lock()
 	a.turns = append(a.turns, req)
 	reply := a.reply

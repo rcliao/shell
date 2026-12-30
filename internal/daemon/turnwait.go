@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/process"
+	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
 )
 
@@ -24,7 +26,7 @@ const waitedNoteAfter = 2 * time.Minute
 
 // errTurnWaitStopped reports that the daemon is stopping, so the turn that was
 // waiting will not run in this process.
-var errTurnWaitStopped = errors.New("daemon is stopping")
+var errTurnWaitStopped = scheduler.ErrStopping
 
 // turnWaiter runs turns that nobody will send again (a peer's message, a task
 // event) once their session is free. It asks whether the session is busy
@@ -101,6 +103,26 @@ func (w *turnWaiter) run(key process.SessionKey, sender string, busy func() bool
 		case <-time.After(w.poll):
 		}
 	}
+}
+
+// runPromptTurn runs a scheduled prompt once its session is free. The wait does
+// not count against the job's time limit: a turn that waited gets a fresh one.
+func runPromptTurn(ctx context.Context, w *turnWaiter, chatID int64, limit time.Duration, busy func() bool,
+	run func(ctx context.Context, note string) (bridge.AgentResponse, error)) (bridge.AgentResponse, error) {
+	resp, err := w.run(process.SessionKey{ChatID: chatID}, "scheduler", busy, func(waited time.Duration) (bridge.AgentResponse, error) {
+		if waited > time.Minute {
+			fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+			defer cancel()
+			ctx = fresh
+		}
+		return run(ctx, waitedNote(waited))
+	})
+	if errors.Is(err, process.ErrSessionBusy) {
+		// Its own words: the scheduler retries "session busy", and this one
+		// already waited longer than any turn may run.
+		return resp, fmt.Errorf("the session stayed in use for %s", w.max)
+	}
+	return resp, err
 }
 
 // waitedNote tells the agent that a message is old, so it does not act on

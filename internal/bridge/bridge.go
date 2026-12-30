@@ -902,6 +902,12 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 		}
 	}
 
+	// A person's message waits here, before anything is logged or searched.
+	wait := b.sessionWaitFrom(ctx, key)
+	if err := wait.untilFree(ctx); err != nil {
+		return AgentResponse{}, err
+	}
+
 	// From here the turn's session is settled: let a steer or a stop find it.
 	defer b.activeTurns.note(chatID, threadID, key)()
 	step("plan_fable_a2a")
@@ -1198,6 +1204,12 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 		slog.Info("turn: prework", "chat_id", chatID, "prework_ms", pw.Milliseconds(), "sender", senderName)
 	}
 	send := func() (process.SendResult, error) {
+		if wait.waited() && !ephemeralTurn {
+			// The turn we waited for may have moved the session on.
+			if ps, ok := agent.Get(key); ok && ps.HasHistory {
+				procSess, claudeSessionID = ps, ps.ProviderSessionID
+			}
+		}
 		return agent.SendEvents(ctx, process.AgentRequest{
 			ChatID:          chatID,
 			MessageThreadID: sessThread,
@@ -1212,7 +1224,7 @@ func (b *Bridge) HandleMessageStreamingEvents(ctx context.Context, chatID, threa
 			Timeout:         profile.Timeout,
 		}, emit)
 	}
-	result, err := send()
+	result, err := wait.send(ctx, send)
 	if err != nil {
 		if preemptLost(ctx, err) {
 			return AgentResponse{}, fmt.Errorf("claude: %w: %v", ErrPreempted, err)

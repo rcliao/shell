@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -434,5 +435,32 @@ func TestQueuedJobHoldsRestartUntilItIsClosed(t *testing.T) {
 	}
 	if held != 0 {
 		t.Errorf("holds left open = %d", held)
+	}
+}
+
+// A one-shot that still waits for its session when the daemon stops never ran.
+// Closing it as failed would lose it: the next daemon must run it.
+func TestAFireStoppedWhileWaitingRunsInTheNextDaemon(t *testing.T) {
+	q, _ := queueAdapter(t)
+	entry := fireEntry(22, 42)
+	entry.Type = "once"
+	if _, err := q.EnqueueFire(entry, entry.NextRunAt, time.Now().UTC().Add(time.Hour), fireMaxAttempts); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	first := New(newMockStore([]ScheduleEntry{entry}), nil, func(context.Context, int64, string) error {
+		calls++
+		return fmt.Errorf("turn: %w", ErrStopping)
+	}, "UTC")
+	first.SetQueue(q, "boot-A")
+	if !first.leaseAndRunOne(context.Background()) || calls != 1 {
+		t.Fatalf("calls = %d, want one, with no retry while stopping", calls)
+	}
+	if n, err := q.ReclaimFires("boot-B"); err != nil || n != 1 {
+		t.Fatalf("reclaimed %d (%v), want the stopped fire", n, err)
+	}
+	next, err := q.LeaseNext("boot-B", time.Hour)
+	if err != nil || next == nil {
+		t.Fatalf("the next daemon got (%v, %v), want the fire", next, err)
 	}
 }

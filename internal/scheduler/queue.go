@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -325,6 +326,10 @@ func (s *Scheduler) wakeWorkers() {
 	}
 }
 
+// ErrStopping is what a prompt callback returns (wrapped) when the daemon stops
+// while the prompt still waits for its session: the turn never began.
+var ErrStopping = errors.New("daemon is stopping")
+
 const queuePollInterval = 5 * time.Second
 
 // queueWorkers bounds concurrent fires. Partition keys already serialize within
@@ -334,13 +339,13 @@ const queuePollInterval = 5 * time.Second
 const queueWorkers = 4
 
 // leaseDuration covers a fire that uses every attempt: each may run for the
-// whole job timeout, with a backoff before each retry. Sizing it for a single
-// attempt let the sweep hand a still-running job to a second worker. A dead
-// process is reclaimed by owner, so a long lease does not delay recovery.
+// whole job timeout, after waiting for a busy session (SetBusyWait), with a
+// backoff before each retry. Sizing it for a single attempt let the sweep hand a
+// still-running job to a second worker. A dead process is reclaimed by owner, so a long lease does not delay recovery.
 func (s *Scheduler) leaseDuration() time.Duration {
 	d := fireLeaseGrace
 	for attempt := 1; attempt <= s.retry.MaxAttempts; attempt++ {
-		d += s.jobTimeout + s.retry.Backoff(attempt)
+		d += s.busyWait + s.jobTimeout + s.retry.Backoff(attempt)
 	}
 	return d
 }
@@ -378,6 +383,12 @@ func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
 	}
 
 	result, herr := handler(ctx, *task)
+	if errors.Is(herr, ErrStopping) {
+		// Left leased on purpose: the next daemon has another owner, reclaims
+		// the task and runs it.
+		slog.Info("worker: task left for the next daemon", "task_id", task.ID, "kind", task.Kind)
+		return true
+	}
 	if herr != nil {
 		terminal, ferr := s.queue.FailFire(task.ID, herr.Error())
 		if ferr != nil {
@@ -395,7 +406,8 @@ func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
 
 // handleScheduleFire is the handler for scheduled fires.
 //
-// It never returns an error. runJob owns the retry ladder and the ledger and
+// It returns an error for a fire only when the daemon stopped before the turn
+// began (ErrStopping), so nothing ran and nothing can be repeated. runJob owns the retry ladder and the ledger and
 // returns only once the occurrence is settled one way or another, so reaching
 // the end means the fire was HANDLED — whatever the turn's own outcome, which
 // job_runs already records. Failing the task here would replay a fire that
@@ -417,8 +429,7 @@ func (s *Scheduler) handleScheduleFire(ctx context.Context, t LeasedTask) (strin
 			}
 		}
 	}
-	s.runJob(ctx, entry)
-	return "", nil
+	return "", s.runFire(ctx, entry)
 }
 
 // sweepQueue reclaims dead leases and drops stale work. Called on each tick so

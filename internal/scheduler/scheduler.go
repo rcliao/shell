@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -143,6 +144,7 @@ type Scheduler struct {
 	jitterFrac          JitterFracFunc // firing jitter source; nil disables jitter
 	dispatch            *dispatcher
 	jobTimeout          time.Duration
+	busyWait            time.Duration // how long the prompt callback may wait for a session
 	retry               RetryPolicy
 	// queue, when set, replaces the in-memory dispatcher with durable
 	// execution: fires become rows that survive the process. queueOwner is the
@@ -189,6 +191,13 @@ func New(store ScheduleStore, onNotify NotifyFunc, onPrompt PromptFunc, defaultT
 		retry:           DefaultRetryPolicy(),
 	}
 }
+
+// SetBusyWait says how long the prompt callback may wait for a busy session
+// before its turn starts. The lease of a fire is longer by that much.
+func (s *Scheduler) SetBusyWait(d time.Duration) { s.busyWait = d }
+
+// JobTimeout is the bound on a single fire attempt.
+func (s *Scheduler) JobTimeout() time.Duration { return s.jobTimeout }
 
 // SetJobTimeout bounds a single fire attempt. Zero restores the default.
 func (s *Scheduler) SetJobTimeout(d time.Duration) {
@@ -347,7 +356,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 
 // runJob executes one fire with its retry policy, recording every attempt as
 // its own ledger row. Runs on a chat's worker goroutine.
-func (s *Scheduler) runJob(ctx context.Context, sc ScheduleEntry) {
+func (s *Scheduler) runJob(ctx context.Context, sc ScheduleEntry) { _ = s.runFire(ctx, sc) }
+
+// runFire is runJob, and reports a fire that never began because the daemon is
+// stopping (ErrStopping). Every other end is settled in the ledger: nil.
+func (s *Scheduler) runFire(ctx context.Context, sc ScheduleEntry) error {
 	defer s.holdRestart()()
 	for attempt := 1; attempt <= s.retry.MaxAttempts; attempt++ {
 		firedAt := time.Now().UTC()
@@ -372,18 +385,21 @@ func (s *Scheduler) runJob(ctx context.Context, sc ScheduleEntry) {
 			}
 		}
 
+		if errors.Is(runErr, ErrStopping) {
+			return ErrStopping
+		}
 		if runErr == nil || !IsRetryable(runErr) {
-			return
+			return nil
 		}
 		if sc.Type == "heartbeat" && IsPreempted(runErr) {
 			// A heartbeat a person interrupted is not worth a second run: the
 			// next beat sees the same state, and a re-run costs a full turn.
-			return
+			return nil
 		}
 		if attempt == s.retry.MaxAttempts {
 			slog.Error("scheduler: retries exhausted", "id", sc.ID, "label", sc.Label,
 				"attempts", attempt, "error", runErr)
-			return
+			return nil
 		}
 
 		wait := s.retry.Backoff(attempt + 1)
@@ -391,10 +407,11 @@ func (s *Scheduler) runJob(ctx context.Context, sc ScheduleEntry) {
 			"id", sc.ID, "label", sc.Label, "attempt", attempt, "wait", wait, "error", runErr)
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(wait):
 		}
 	}
+	return nil
 }
 
 // pollTasks checks for pending task events and processes each in a goroutine.

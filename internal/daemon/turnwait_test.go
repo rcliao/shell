@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/process"
+	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
 )
 
@@ -170,5 +172,31 @@ func TestMissedPeerMessageGoesOnTheAgenda(t *testing.T) {
 	e := evs[0]
 	if e.Kind != "peer_message_missed" || e.ChatID != -100 || !strings.Contains(e.Summary, "Peer in thread 7") || strings.Count(e.Summary, "字") != 300 {
 		t.Errorf("event = %+v", e)
+	}
+}
+
+// The wait does not use up the job's time limit, and the prompt says it is late
+// only after a real wait.
+func TestRunPromptTurn(t *testing.T) {
+	busyErr := func(context.Context, string) (bridge.AgentResponse, error) {
+		return bridge.AgentResponse{}, fmt.Errorf("turn: %w", process.ErrSessionBusy)
+	}
+	looks := 0
+	resp, err := runPromptTurn(context.Background(), testWaiter(5*time.Second), -100, time.Minute,
+		func() bool { looks++; return looks < 10 },
+		func(_ context.Context, note string) (bridge.AgentResponse, error) {
+			return bridge.AgentResponse{Text: "ran" + note}, nil
+		})
+	if err != nil || resp.Text != "ran" {
+		t.Fatalf("resp=%q err=%v", resp.Text, err)
+	}
+	_, err = runPromptTurn(context.Background(), testWaiter(20*time.Millisecond), -100, time.Minute, func() bool { return true }, busyErr)
+	if err == nil || scheduler.IsRetryable(err) {
+		t.Fatalf("err = %v: after the whole wait the job must not wait three times over", err)
+	}
+	w := testWaiter(time.Minute)
+	w.stop()
+	if _, err = runPromptTurn(context.Background(), w, -100, time.Minute, func() bool { return true }, busyErr); !errors.Is(err, scheduler.ErrStopping) {
+		t.Fatalf("err = %v, want ErrStopping", err)
 	}
 }

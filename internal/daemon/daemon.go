@@ -1035,7 +1035,11 @@ func New(cfg config.Config) (*Daemon, error) {
 			// instead of dropping the scheduled prompt (V2-H16). The error is
 			// returned (not just logged) so the job_runs ledger can record a
 			// failed spawn/turn — the whole point of the fire ledger.
-			resp, err := syntheticTurn(ctx, br, chatID, 0, msg, "scheduler")
+			resp, err := runPromptTurn(ctx, waits, chatID, sched.JobTimeout(),
+				func() bool { return br.SessionBusy(chatID, 0) },
+				func(ctx context.Context, note string) (bridge.AgentResponse, error) {
+					return br.HandleMessageStreaming(ctx, chatID, 0, msg+note, "scheduler", nil, nil, nil)
+				})
 			if err != nil {
 				slog.Error("scheduler prompt failed", "chat_id", chatID, "error", err)
 				return err
@@ -1060,6 +1064,7 @@ func New(cfg config.Config) (*Daemon, error) {
 			return resp.Failure
 		}
 		sched = scheduler.New(adapter, onNotify, onPrompt, cfg.Scheduler.Timezone)
+		sched.SetBusyWait(turnWaitMax)
 		sched.SetRestartHold(br.HoldRestart)
 		sched.SetQuietHours(cfg.Scheduler.QuietHourStart, cfg.Scheduler.QuietHourEnd)
 		sched.SetOwnerChat(cfg.Agent.OwnerChatID)
