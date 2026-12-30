@@ -371,7 +371,7 @@ func (s *Scheduler) runFire(ctx context.Context, sc ScheduleEntry) error {
 		jobCtx, cancel := context.WithTimeout(ctx, s.jobTimeout)
 		outcome, errMsg, runErr := s.execute(jobCtx, sc, runID)
 		cancel()
-		putBack := s.sessionFree != nil && errors.Is(runErr, ErrSessionInUse)
+		putBack := s.queue != nil && s.sessionFree != nil && errors.Is(runErr, ErrSessionInUse)
 		if putBack {
 			outcome, errMsg = OutcomeSkippedOverlap, "the session was in use, waiting for it"
 		}

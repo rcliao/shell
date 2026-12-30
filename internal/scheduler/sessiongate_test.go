@@ -122,3 +122,18 @@ func TestAPromptGivesUpAfterTheWholeWait(t *testing.T) {
 		t.Fatalf("runs = %+v, want one failed run", runs)
 	}
 }
+
+// Without the durable queue there is nothing to put the fire back into: the
+// retry ladder is all it has.
+func TestWithoutAQueueABusySessionIsRetried(t *testing.T) {
+	calls := 0
+	s := New(newMockStore(nil), nil, func(context.Context, int64, string) error { calls++; return ErrSessionInUse }, "UTC")
+	s.SetSessionGate(func(context.Context, int64) bool { return true }, time.Millisecond, time.Minute)
+	s.SetRetryPolicy(RetryPolicy{InitialInterval: time.Millisecond, MaxInterval: time.Millisecond, MaxAttempts: 3})
+	e := fireEntry(1, 100)
+	e.Type = "once"
+	s.runJob(context.Background(), e)
+	if calls != 3 {
+		t.Fatalf("calls = %d, want all 3 attempts", calls)
+	}
+}
