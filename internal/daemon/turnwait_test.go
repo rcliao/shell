@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -170,5 +171,29 @@ func TestMissedPeerMessageGoesOnTheAgenda(t *testing.T) {
 	e := evs[0]
 	if e.Kind != "peer_message_missed" || e.ChatID != -100 || !strings.Contains(e.Summary, "Peer in thread 7") || strings.Count(e.Summary, "字") != 300 {
 		t.Errorf("event = %+v", e)
+	}
+}
+
+// A prompt needs two free looks, does not wait for a busy session, and does not
+// start while the daemon stops or another waiting turn has the session.
+func TestFreeForPrompt(t *testing.T) {
+	ctx := context.Background()
+	w := testWaiter(time.Minute)
+	looks := 0
+	if !w.freeForPrompt(ctx, testKey, func() bool { looks++; return false }) || looks != 2 {
+		t.Fatalf("looks = %d, want a free session after two", looks)
+	}
+	looks = 0
+	if w.freeForPrompt(ctx, testKey, func() bool { looks++; return looks == 2 }) {
+		t.Fatal("a person took the session between the looks")
+	}
+	release, ok := w.take(testKey)
+	if !ok || w.freeForPrompt(ctx, testKey, func() bool { return false }) {
+		t.Fatal("another waiting turn has the session")
+	}
+	release()
+	w.stop()
+	if w.freeForPrompt(ctx, testKey, func() bool { return false }) {
+		t.Fatal("started while the daemon stops")
 	}
 }

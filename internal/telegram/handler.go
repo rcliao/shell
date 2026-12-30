@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -43,6 +44,9 @@ func friendlyTurnError(err error) string {
 	}
 	if errors.Is(err, process.ErrShuttingDown) {
 		return bridge.CutOffNotice(false)
+	}
+	if errors.Is(err, process.ErrSessionBusy) {
+		return bridge.GaveUpNotice
 	}
 	e := strings.ToLower(err.Error())
 	switch {
@@ -2201,7 +2205,9 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	// read by the placeholder ticker, hence the mutex.
 	var toolMu sync.Mutex
 	activeTool := ""
+	var waiting atomic.Bool // queued behind another turn; nothing of this one runs yet
 	go func() {
+		waitShown := false
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		tick := 0
@@ -2210,6 +2216,18 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 			case <-firstChunk:
 				return
 			case <-ticker.C:
+				if waiting.Load() {
+					if !waitShown {
+						_, werr := b.EditMessageText(ctx, &bot.EditMessageTextParams{
+							ChatID:    msg.Chat.ID,
+							MessageID: msgID,
+							Text:      bridge.WaitingNotice,
+						})
+						waitShown = werr == nil
+					}
+					continue
+				}
+				waitShown = false
 				tick++
 				toolMu.Lock()
 				running := activeTool
@@ -2315,6 +2333,9 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 
 	onEvent := func(ev process.StreamEvent) {
 		switch e := ev.(type) {
+		case process.TurnStarted:
+			waiting.Store(false)
+			h.setTurnWaiting(lockKey, false)
 		case process.TextDelta:
 			// First real words: the placeholder's job is over.
 			stopThinking()
@@ -2342,8 +2363,12 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	// Detach the turn from the poller context: during a drain-restart the
 	// poller ctx is cancelled to stop new updates, but in-flight turns must
 	// run to completion (the whole point of draining).
-	turnCtx := bridge.WithTelegramMsgID(context.WithoutCancel(ctx), msg.ID)
-	resp, err := h.sendWithBusyRetry(turnCtx, msg.Chat.ID, threadID, text, senderName, images, pdfs, onEvent)
+	turnCtx := bridge.WithSessionWait(bridge.WithTelegramMsgID(context.WithoutCancel(ctx), msg.ID), func() {
+		waiting.Store(true)
+		h.setTurnWaiting(lockKey, true)
+		setReaction(ctx, b, msg.Chat.ID, msg.ID, "🕐")
+	})
+	resp, err := h.bridge.HandleMessageStreamingEvents(turnCtx, msg.Chat.ID, threadID, text, senderName, images, pdfs, onEvent)
 
 	// Stop the streaming edit goroutine and wait for it to finish.
 	// Send one final signal so the goroutine flushes any remaining text
@@ -2368,6 +2393,13 @@ func (h *Handler) HandleMessage(ctx context.Context, b *bot.Bot, msg *models.Mes
 	}
 	if err != nil {
 		slog.Error("bridge handle message failed", "error", err, "chat_id", msg.Chat.ID)
+		if errors.Is(err, process.ErrSessionBusy) {
+			// Closed, not handed back: the person is asked to send it again,
+			// and a replay on top of that would answer it twice.
+			if cerr := h.bridge.CompletePendingTurn(msg.Chat.ID, msg.ID); cerr != nil {
+				slog.Warn("failed to close a turn that never ran", "error", cerr, "chat_id", msg.Chat.ID)
+			}
+		}
 		setReaction(ctx, b, msg.Chat.ID, msg.ID, "❌")
 		// Prefer a friendly retryable message for timeouts/cancellations
 		// (sent as plain text — it contains () and — that MarkdownV2 rejects);
@@ -3096,38 +3128,6 @@ func (h *Handler) sendTypingPeriodically(ctx context.Context, b *bot.Bot, chatID
 			})
 		}
 	}
-}
-
-// userBusyRetryDelays paces retries when a USER message finds the Claude
-// session mid-turn. The per-(chat,thread) lock serializes Telegram messages
-// against each other, but synthetic turns (A2A hand-offs, scheduler, heartbeat)
-// take the session WITHOUT that lock — so a real user message can lose the
-// race and, before this, was dropped outright with "session busy" (observed
-// 7/20 11:49: an A2A turn from the peer agent stole the session and the
-// owner's message was never answered). Synthetic senders already retry on
-// busy (V2-H16); the user path is the one that must never give up first.
-var userBusyRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
-
-// sendWithBusyRetry runs a user turn, retrying while the session is busy with
-// a synthetic turn. Any other error returns immediately.
-func (h *Handler) sendWithBusyRetry(ctx context.Context, chatID, threadID int64, text, sender string, images []bridge.ImageInfo, pdfs []bridge.PDFInfo, onEvent process.EventFunc) (bridge.AgentResponse, error) {
-	resp, err := h.bridge.HandleMessageStreamingEvents(ctx, chatID, threadID, text, sender, images, pdfs, onEvent)
-	for _, delay := range userBusyRetryDelays {
-		if !errors.Is(err, process.ErrSessionBusy) {
-			return resp, err
-		}
-		slog.Info("user message hit busy session, retrying", "chat_id", chatID, "thread_id", threadID, "delay", delay)
-		select {
-		case <-ctx.Done():
-			return resp, err
-		case <-time.After(delay):
-		}
-		resp, err = h.bridge.HandleMessageStreamingEvents(ctx, chatID, threadID, text, sender, images, pdfs, onEvent)
-	}
-	if errors.Is(err, process.ErrSessionBusy) {
-		slog.Error("user message still busy after retries — turn stays pending for replay", "chat_id", chatID, "thread_id", threadID)
-	}
-	return resp, err
 }
 
 // transcriptText is what a group message contributes to the shared

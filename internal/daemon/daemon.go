@@ -1031,11 +1031,19 @@ func New(cfg config.Config) (*Daemon, error) {
 			bot.SendText(chatID, 0, msg)
 		}
 		onPrompt := func(ctx context.Context, chatID int64, msg string) error {
-			// Route through bridge as if user sent it; wait out a busy session
-			// instead of dropping the scheduled prompt (V2-H16). The error is
+			// Route through bridge as if user sent it. The session gate below
+			// waits out a busy session (V2-H16). The error is
 			// returned (not just logged) so the job_runs ledger can record a
 			// failed spawn/turn — the whole point of the fire ledger.
-			resp, err := syntheticTurn(ctx, br, chatID, 0, msg, "scheduler")
+			release, ok := waits.take(process.SessionKey{ChatID: chatID})
+			if !ok {
+				return scheduler.ErrSessionInUse
+			}
+			defer release()
+			resp, err := br.HandleMessageStreaming(ctx, chatID, 0, msg, "scheduler", nil, nil, nil)
+			if errors.Is(err, process.ErrSessionBusy) {
+				return scheduler.ErrSessionInUse // taken during the prework
+			}
 			if err != nil {
 				slog.Error("scheduler prompt failed", "chat_id", chatID, "error", err)
 				return err
@@ -1060,6 +1068,9 @@ func New(cfg config.Config) (*Daemon, error) {
 			return resp.Failure
 		}
 		sched = scheduler.New(adapter, onNotify, onPrompt, cfg.Scheduler.Timezone)
+		sched.SetSessionGate(func(ctx context.Context, chatID int64) bool {
+			return waits.freeForPrompt(ctx, process.SessionKey{ChatID: chatID}, func() bool { return br.SessionBusy(chatID, 0) })
+		}, turnWaitPoll, turnWaitMax)
 		sched.SetRestartHold(br.HoldRestart)
 		sched.SetQuietHours(cfg.Scheduler.QuietHourStart, cfg.Scheduler.QuietHourEnd)
 		sched.SetOwnerChat(cfg.Agent.OwnerChatID)

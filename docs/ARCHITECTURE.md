@@ -355,6 +355,33 @@ Reply delivery: a reply is only recorded answered once it has landed.
 - Dead connections: the Discord REST client (`restClient`) sends HTTP/2 health pings, so a connection that died
   in a network blip is replaced within about 25s rather than timing out every send until restart.
 
+### Waiting for a busy session
+
+One session runs one turn at a time. What happens to a message that finds its
+session busy:
+
+| Who | Waits | Looks |
+|---|---|---|
+| A person (`bridge/sessionwait.go`) | up to 50 min | every second, one free look |
+| Peer message, task event (`daemon/turnwait.go`) | up to 50 min | every 5 s, two free looks in a row |
+| Scheduled prompt (`scheduler/sessiongate.go`) | up to 50 min, in the queue | every 5 to 10 s, two free looks 5 s apart |
+
+So a person goes first. A person does not wait for a heartbeat or a scheduled
+prompt: those are cancelled (`ErrPreempted`) and the prompt runs again later.
+The person's wait sits inside the turn, after the lane is chosen and before the
+message is logged, so a message is logged once however long it waits. The
+placeholder says that a job is running and the message is next. After 50
+minutes the person is asked to send it again and the ledger row is closed, so a
+replay cannot answer it a second time.
+
+A scheduled prompt does not wait in a worker: its lease would hold up every
+other fire of that chat, plain reminders too. A busy session puts it back in the
+queue (`PutBackTask`: ready again in 5 s, no attempt spent, expiry moved out).
+Heartbeats do not wait.
+
+On shutdown a waiting text message stays in the ledger and a waiting scheduled
+prompt is already in the queue; the next daemon runs both.
+
 ## Background jobs (`shell_pm` exit reports)
 
 An agent runs long work as a process under `shell_pm`. Two things make such a

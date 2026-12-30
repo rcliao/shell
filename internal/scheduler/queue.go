@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -97,6 +98,9 @@ type TaskQueue interface {
 	LeaseNext(owner string, leaseFor time.Duration) (*LeasedTask, error)
 	CompleteFire(taskID int64, result string) error
 	FailFire(taskID int64, errMsg string) (terminal bool, err error)
+	// PutBack returns a leased task that did not begin, without spending an
+	// attempt: ready again at notBefore, and not expired before keepUntil.
+	PutBack(taskID int64, notBefore, keepUntil time.Time) error
 	// FailPermanent marks a task failed outright, ignoring remaining attempts,
 	// for failures that cannot come out differently on a retry.
 	FailPermanent(taskID int64, errMsg string) error
@@ -378,6 +382,15 @@ func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
 	}
 
 	result, herr := handler(ctx, *task)
+	if errors.Is(herr, ErrSessionInUse) {
+		now := time.Now()
+		if err := s.queue.PutBack(task.ID, now.Add(s.sessionPoll), now.Add(s.sessionWaitMax+minFireTTL)); err == nil {
+			return true
+		} else {
+			// Not left leased: that would hold up everything else in the chat.
+			slog.Warn("worker: failed to put a waiting task back", "task_id", task.ID, "error", err)
+		}
+	}
 	if herr != nil {
 		terminal, ferr := s.queue.FailFire(task.ID, herr.Error())
 		if ferr != nil {
@@ -395,8 +408,9 @@ func (s *Scheduler) leaseAndRunOne(ctx context.Context) bool {
 
 // handleScheduleFire is the handler for scheduled fires.
 //
-// It never returns an error. runJob owns the retry ladder and the ledger and
-// returns only once the occurrence is settled one way or another, so reaching
+// For a fire that ran it returns no error; ErrSessionInUse means the turn did
+// not begin (sessiongate.go). runFire owns the retry ladder and the ledger and
+// returns nil only once the occurrence is settled one way or another, so reaching
 // the end means the fire was HANDLED — whatever the turn's own outcome, which
 // job_runs already records. Failing the task here would replay a fire that
 // genuinely ran, which is the duplicate-reminder failure mode.
@@ -417,8 +431,7 @@ func (s *Scheduler) handleScheduleFire(ctx context.Context, t LeasedTask) (strin
 			}
 		}
 	}
-	s.runJob(ctx, entry)
-	return "", nil
+	return "", s.runWhenFree(ctx, t.ID, entry)
 }
 
 // sweepQueue reclaims dead leases and drops stale work. Called on each tick so

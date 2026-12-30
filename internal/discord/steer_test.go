@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+
+	"github.com/rcliao/shell/internal/bridge"
 )
 
 // liveHarness starts a turn that stays in flight and returns once it is
@@ -263,9 +265,7 @@ func TestStoppedText(t *testing.T) {
 // steer must not reach that other turn, and the answer that follows must not
 // be signed as stopped.
 func TestStopAndSteerDoNotReachAnotherTurnWhileTheSessionIsBusy(t *testing.T) {
-	old := userBusyRetryDelays
-	userBusyRetryDelays = []time.Duration{400 * time.Millisecond}
-	t.Cleanup(func() { userBusyRetryDelays = old })
+	t.Cleanup(bridge.SetSessionWaitForTest(5*time.Second, 400*time.Millisecond))
 
 	h := newHarness(t, "the full answer")
 	h.bot.handler.steer, h.bot.handler.stop = true, true

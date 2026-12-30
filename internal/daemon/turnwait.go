@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/process"
+	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
 )
 
@@ -18,9 +20,6 @@ const turnWaitMax = 50 * time.Minute
 
 // turnWaitPoll is how often a waiting turn looks at the session.
 const turnWaitPoll = 5 * time.Second
-
-// waitedNoteAfter is the wait after which the prompt says how old the message is.
-const waitedNoteAfter = 2 * time.Minute
 
 // errTurnWaitStopped reports that the daemon is stopping, so the turn that was
 // waiting will not run in this process.
@@ -103,14 +102,41 @@ func (w *turnWaiter) run(key process.SessionKey, sender string, busy func() bool
 	}
 }
 
-// waitedNote tells the agent that a message is old, so it does not act on
-// something that was settled while it waited. Empty for a short wait.
-func waitedNote(waited time.Duration) string {
-	if waited < waitedNoteAfter {
-		return ""
+// freeForPrompt reports whether a scheduled prompt may take the session now. It
+// takes the same two free looks as run but does not wait for a busy session:
+// the scheduler keeps the prompt in its queue meanwhile.
+func (w *turnWaiter) freeForPrompt(ctx context.Context, key process.SessionKey, busy func() bool) bool {
+	look := func() bool {
+		release, ok := w.take(key)
+		if !ok {
+			return false
+		}
+		defer release()
+		return !busy()
 	}
-	return fmt.Sprintf("\n\n[This arrived %d minutes ago and waited for your session to be free. Check what has changed since then before you act on it.]", int(waited.Minutes()))
+	if w.isStopped() || !look() {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-w.stopped:
+		return false
+	case <-time.After(w.poll):
+	}
+	return look()
 }
+
+// take reserves the session among the turns that wait here, if no other one
+// has it.
+func (w *turnWaiter) take(key process.SessionKey) (release func(), ok bool) {
+	g, _ := w.gates.LoadOrStore(key, &sync.Mutex{})
+	gate := g.(*sync.Mutex)
+	return gate.Unlock, gate.TryLock()
+}
+
+// waitedNote is the same note for peers, tasks and scheduled prompts.
+var waitedNote = scheduler.WaitedNote
 
 // notePeerMessageLost puts a peer's message that never got its turn on the
 // next heartbeat agenda. The event that carried it is already consumed, so

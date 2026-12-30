@@ -96,3 +96,27 @@ func TestTryAbsorb_DisabledShortCircuits(t *testing.T) {
 		t.Fatal("must not absorb when disabled")
 	}
 }
+
+// While the lock holder waits behind a job, the session runs the job's turn. A
+// second message must queue, not be injected there. The nil bridge makes an
+// attempted injection panic.
+func TestNoAbsorbWhileTheTurnWaitsForTheSession(t *testing.T) {
+	h := NewHandler(nil, nil, AgentConfig{AbsorbEnabled: true})
+	key := chatLockKey{chatID: 100, threadID: 7}
+	h.setActiveTurn(key, 42)
+	h.setTurnWaiting(key, true)
+	h.activeTurnsMu.Lock()
+	at := h.activeTurns[key]
+	at.startedAt = time.Now().Add(-10 * time.Minute) // a long wait
+	h.activeTurns[key] = at
+	h.activeTurnsMu.Unlock()
+	entry := &queuedMsg{msgID: 2, senderID: 42, text: "and one more thing"}
+	if h.tryAbsorbIntoActiveTurn(key, entry, 1) {
+		t.Fatal("the message was injected into a turn that is not this person's")
+	}
+	// Started: the turn is young again, so the wait does not count as its age.
+	h.setTurnWaiting(key, false)
+	if h.tryAbsorbIntoActiveTurn(key, entry, 1) {
+		t.Fatal("a turn that has just started must be too young to absorb into")
+	}
+}

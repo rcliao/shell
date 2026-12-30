@@ -285,6 +285,19 @@ func (s *Store) FailTaskPermanent(id int64, errMsg string) error {
 	return err
 }
 
+// PutBackTask returns a leased task whose work did not begin. It is ready again
+// at notBefore and has not spent an attempt. keepUntil moves an earlier expiry
+// out, so the task is not dropped for having waited its turn.
+func (s *Store) PutBackTask(id int64, notBefore, keepUntil time.Time) error {
+	_, err := s.db.Exec(`
+		UPDATE tasks SET state = ?, attempts = max(attempts - 1, 0), not_before = ?,
+		                 expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END,
+		                 lease_owner = '', leased_until = NULL
+		WHERE id = ? AND state = ?
+	`, TaskQueued, notBefore.UTC(), keepUntil.UTC(), keepUntil.UTC(), id, TaskLeased)
+	return err
+}
+
 // ReclaimTasks returns leased tasks to the queue when their owner is gone or
 // their lease expired.
 //

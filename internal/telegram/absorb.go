@@ -24,6 +24,9 @@ type activeTurnInfo struct {
 	// owner. After that the reply is already being composed and an injected
 	// question CANNOT change it — see markTurnAnswering.
 	answering bool
+	// waiting is set while the message is queued behind a turn that is not
+	// its own (a job, a peer's message). See setTurnWaiting.
+	waiting bool
 }
 
 // setActiveTurn publishes this goroutine's turn as the active lock holder.
@@ -50,6 +53,20 @@ func (h *Handler) markTurnAnswering(key chatLockKey) {
 	h.activeTurnsMu.Lock()
 	if at, ok := h.activeTurns[key]; ok && !at.answering {
 		at.answering = true
+		h.activeTurns[key] = at
+	}
+	h.activeTurnsMu.Unlock()
+}
+
+// setTurnWaiting marks the lock holder as queued behind another turn, or as
+// started. While it waits, the session runs that OTHER turn: a follow-up
+// injected then would land in a job's turn and be marked answered without a
+// reply. The age counts from the start, so a turn that waited is young again.
+func (h *Handler) setTurnWaiting(key chatLockKey, waiting bool) {
+	h.activeTurnsMu.Lock()
+	if at, ok := h.activeTurns[key]; ok && at.waiting != waiting {
+		at.waiting = waiting
+		at.startedAt = time.Now()
 		h.activeTurns[key] = at
 	}
 	h.activeTurnsMu.Unlock()
@@ -108,6 +125,12 @@ func (h *Handler) tryAbsorbIntoActiveTurn(key chatLockKey, entry *queuedMsg, que
 		// reaction regenerate) — no sender/age info, so don't absorb into it.
 		slog.Info("absorb: skipped", "chat_id", key.chatID, "thread_id", key.threadID,
 			"msg_id", entry.msgID, "reason", "no_active_turn_info")
+		return false
+	}
+
+	if at.waiting {
+		slog.Info("absorb: skipped", "chat_id", key.chatID, "thread_id", key.threadID,
+			"msg_id", entry.msgID, "reason", "waiting_for_session")
 		return false
 	}
 

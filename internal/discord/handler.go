@@ -271,6 +271,7 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 	onEvent := func(ev process.StreamEvent) {
 		switch e := ev.(type) {
 		case process.TurnStarted:
+			s.setWaiting(false)
 			h.markRunning(w.conv)
 		case process.TextDelta:
 			h.markAnswering(w.conv)
@@ -281,8 +282,11 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 			s.setTool("")
 		}
 	}
-	turnCtx := bridge.WithTelegramMsgID(ctx, msgID)
-	resp, err := h.sendWithBusyRetry(turnCtx, chat, thread, text, sender, images, pdfs, onEvent)
+	turnCtx := bridge.WithSessionWait(bridge.WithTelegramMsgID(ctx, msgID), func() {
+		status("🕐")
+		s.setWaiting(true)
+	})
+	resp, err := h.bridge.HandleMessageStreamingEvents(turnCtx, chat, thread, text, sender, images, pdfs, onEvent)
 	firstVisible := s.close()
 	// Stopped on request: keep what was written and say who stopped it.
 	// Whether it stopped is the runtime's word, not the button's: a press
@@ -309,7 +313,12 @@ func (h *Handler) runTurn(ctx context.Context, w where, m *discordgo.Message, ms
 		status("❌")
 		h.clearStop(w.channelID, placeholder.ID)
 		msg := "Sorry, that didn't go through. Please try again."
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, process.ErrSessionBusy) {
+			// Closed, not handed back: the person is asked to send it again,
+			// and a replay on top of that would answer it twice.
+			msg = bridge.GaveUpNotice
+			h.complete(chat, msgID)
+		} else if errors.Is(err, context.DeadlineExceeded) {
 			msg = "That took too long and timed out. Please try again, or ask for something smaller."
 		}
 		h.editText(w.channelID, placeholder.ID, msg)
@@ -406,29 +415,6 @@ func (h *Handler) complete(chat int64, msgID int) {
 	if err := h.bridge.CompletePendingTurn(chat, msgID); err != nil {
 		slog.Warn("discord: complete pending turn", "error", err, "chat_id", chat)
 	}
-}
-
-// userBusyRetryDelays matches the Telegram handler: a user message that finds
-// the session held by a synthetic turn (A2A, scheduler) waits it out rather
-// than being dropped.
-var userBusyRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
-
-func (h *Handler) sendWithBusyRetry(ctx context.Context, chat, thread int64, text, sender string,
-	images []bridge.ImageInfo, pdfs []bridge.PDFInfo, onEvent process.EventFunc) (bridge.AgentResponse, error) {
-	resp, err := h.bridge.HandleMessageStreamingEvents(ctx, chat, thread, text, sender, images, pdfs, onEvent)
-	for _, d := range userBusyRetryDelays {
-		if !errors.Is(err, process.ErrSessionBusy) {
-			return resp, err
-		}
-		slog.Info("discord: session busy, retrying", "chat_id", chat, "delay", d)
-		select {
-		case <-ctx.Done():
-			return resp, err
-		case <-time.After(d):
-		}
-		resp, err = h.bridge.HandleMessageStreamingEvents(ctx, chat, thread, text, sender, images, pdfs, onEvent)
-	}
-	return resp, err
 }
 
 func (h *Handler) handleCommand(ctx context.Context, w where, text string) {
@@ -1099,6 +1085,7 @@ type streamer struct {
 	mu           sync.Mutex
 	text         strings.Builder
 	tool         string
+	waiting      bool // queued behind another turn; nothing of this one runs yet
 	firstVisible time.Time
 	dirty        chan struct{}
 	done         chan struct{}
@@ -1129,6 +1116,12 @@ func (s *streamer) setTool(name string) {
 	s.mu.Unlock()
 }
 
+func (s *streamer) setWaiting(on bool) {
+	s.mu.Lock()
+	s.waiting = on
+	s.mu.Unlock()
+}
+
 func (s *streamer) edit(content string) error {
 	_, err := s.api.Edit(&discordgo.MessageEdit{ID: s.messageID, Channel: s.channelID, Content: &content, AllowedMentions: noPings()})
 	return err
@@ -1139,6 +1132,7 @@ func (s *streamer) loop(every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	tick := 0
+	waitShown := false
 	last := ""
 	var lastEdit time.Time
 	for {
@@ -1178,11 +1172,19 @@ func (s *streamer) loop(every time.Duration) {
 			s.mu.Lock()
 			started := s.text.Len() > 0
 			tool := s.tool
+			waiting := s.waiting
 			s.mu.Unlock()
 			if started {
 				ticker.Stop() // the reply itself is the progress now
 				continue
 			}
+			if waiting {
+				if !waitShown {
+					waitShown = s.edit(bridge.WaitingNotice) == nil
+				}
+				continue
+			}
+			waitShown = false
 			tick++
 			msg := s.voice.Thinking(tick)
 			if tool != "" {
