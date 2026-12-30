@@ -108,7 +108,7 @@ func TestProjectsBlockScopedToOwnThread(t *testing.T) {
 	mk("Housing", 9, "workspace/projects/housing/doc.md") // legacy prefix
 	mk("Loose Idea", 0, "")
 
-	doc := "# Japan Trip\n\n## 目標\n\nsee snow\n\n## 決定\n\n- 2026-09-01 ryokan, not hotel\n\n## 現況\n\nlong status that must NOT be quoted\n\n## 待決定\n\n- which week in February?\n\n## 更新紀錄\n\n- noise\n"
+	doc := "# Japan Trip\n\n## 目標\n\nsee snow\n\n## 決定\n\n- 2026-09-01 ryokan, not hotel\n\n## 現況\n\nchecked: class A upgrades for 35,000\n\n## 待決定\n\n- which week in February?\n\n## 更新紀錄\n\n- noise\n"
 	if err := os.MkdirAll(filepath.Join(ws, "projects", "japan-trip"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +120,12 @@ func TestProjectsBlockScopedToOwnThread(t *testing.T) {
 	if !strings.HasPrefix(scoped, "[Project] ") {
 		t.Fatalf("own thread must get the scoped block, got %q", scoped)
 	}
-	for _, want := range []string{"japan-trip — Japan Trip", "notion:ref-Japan Trip", "ryokan, not hotel", "which week in February?", "housing", "loose-idea"} {
+	for _, want := range []string{"japan-trip — Japan Trip", "notion:ref-Japan Trip", "ryokan, not hotel", "class A upgrades for 35,000", "which week in February?", "housing", "loose-idea"} {
 		if !strings.Contains(scoped, want) {
 			t.Errorf("scoped block missing %q:\n%s", want, scoped)
 		}
 	}
-	for _, not := range []string{"must NOT be quoted", "noise", "see snow", "ref-Housing"} {
+	for _, not := range []string{"noise", "see snow", "ref-Housing"} {
 		if strings.Contains(scoped, not) {
 			t.Errorf("scoped block leaked %q:\n%s", not, scoped)
 		}
@@ -193,8 +193,8 @@ func TestScopedBlockOnMessyState(t *testing.T) {
 			t.Errorf("decisions quote missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(decisions, "OPEN-Q") || strings.Contains(got, "STATUS") {
-		t.Errorf("待決定 leaked into 決定, or status was quoted:\n%s", got)
+	if strings.Contains(decisions, "OPEN-Q") || strings.Contains(decisions, "STATUS") {
+		t.Errorf("待決定 leaked into 決定, or status did:\n%s", got)
 	}
 	if !strings.Contains(got[strings.Index(got, "\n待決定:"):], "OPEN-Q") {
 		t.Errorf("open questions missing:\n%s", got)
@@ -215,5 +215,28 @@ func TestReadProjectDocCannotReachAPlantedSecret(t *testing.T) {
 		if got := b.readProjectDoc(p); got != "" {
 			t.Errorf("readProjectDoc(%q) escaped the workspace and read %q", p, got)
 		}
+	}
+}
+
+// A status section past the cap says it was cut, so a missing fact is read
+// from the doc and not taken as unknown.
+func TestScopedBlockSaysStatusWasCut(t *testing.T) {
+	b, st := newProjectHookBridge(t)
+	b.workspaceDir = t.TempDir()
+	dir := filepath.Join(b.workspaceDir, "projects", "long")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "# L\n\n## 現況\n\n" + strings.Repeat("x", projectSectionMax) + "TAIL\n"
+	if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateProject(store.Project{Title: "Long", ChatID: -100200300, MessageThreadID: 5,
+		DocPath: "projects/long/doc.md"}); err != nil {
+		t.Fatal(err)
+	}
+	got := b.buildProjectsBlock(-100200300, 5)
+	if strings.Contains(got, "TAIL") || !strings.Contains(got, docCutNote) {
+		t.Errorf("cut status must point at the doc:\n%s", got)
 	}
 }

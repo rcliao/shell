@@ -19,19 +19,24 @@ const projectInstructionsMax = 100
 // projectSectionMax caps each doc section quoted into a scoped [Project] block.
 const projectSectionMax = 1500
 
+// docCutNote follows a quoted section that did not fit, so a fact past the cap
+// is looked up and not taken as unknown.
+const docCutNote = "\n(cut here; read the doc for the rest)"
+
 // Doc headings the scoped block quotes. They mirror internal/project's
 // DecisionsSection and the to-decide heading; that package imports this one,
 // so the names are repeated here rather than imported.
 const (
 	docDecisionsHeading = "決定"
 	docToDecideHeading  = "待決定"
+	docStatusHeading    = "現況" // checked facts
 )
 
 // buildProjectsBlock renders the project context for a turn.
 //
 // In a project's OWN thread (a group forum topic bound to exactly one active
 // project) the turn gets a scoped [Project] block: that project alone, with
-// its decisions and open questions quoted from the doc. This is deterministic
+// its decisions, open questions and status quoted from the doc. This is deterministic
 // — the thread id decides, no classifier — and it is the point of giving a
 // project its own topic: the agent stops seeing three trips when someone is
 // talking about one (P3.6 unit 2).
@@ -143,9 +148,13 @@ func (b *Bridge) renderScopedProject(own store.Project, others []string, header,
 	sb.WriteString(b.areaLines(own))
 	sb.WriteString(b.sharedNotesLine(own))
 	if doc := b.readProjectDoc(own.DocPath); doc != "" {
-		for _, h := range []string{docDecisionsHeading, docToDecideHeading} {
+		for _, h := range []string{docDecisionsHeading, docToDecideHeading, docStatusHeading} {
 			if body := docSection(doc, h); body != "" {
-				sb.WriteString("\n" + h + ":\n" + truncateRunesTo(body, projectSectionMax))
+				quote := truncateRunesTo(body, projectSectionMax)
+				sb.WriteString("\n" + h + ":\n" + quote)
+				if quote != body {
+					sb.WriteString(docCutNote)
+				}
 			}
 		}
 	}
