@@ -111,7 +111,7 @@ func TestPMScriptKeepsText(t *testing.T) {
 	for _, text := range awkwardTexts {
 		out, err := run("shell-pm", "start", "--name", text, "--cmd", text, "--dir", text, "--notify-on-exit")
 		want := map[string]any{"action": "start", "name": text, "command": text, "dir": text,
-			"chat_id": 7.0, "message_thread_id": 9.0, "notify_on_exit": true}
+			"chat_id": 7.0, "message_thread_id": 9.0, "notify_on_exit": true, "keep_running": false}
 		if got := last(); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %v: %s\nsent %v", text, err, out, got)
 			continue
@@ -119,6 +119,12 @@ func TestPMScriptKeepsText(t *testing.T) {
 		if out != "C:\\new\n" {
 			t.Errorf("%q: output %q", text, out)
 		}
+	}
+	if out, err := run("shell-pm", "start", "--name", "n", "--cmd", "c", "--keep-running"); err != nil {
+		t.Errorf("%v: %s", err, out)
+	}
+	if got := last(); got["keep_running"] != true || got["notify_on_exit"] != false {
+		t.Errorf("sent %v, want keep_running only", got)
 	}
 	if out, err := run("shell-pm"); err != nil {
 		t.Errorf("%v: %s", err, out)

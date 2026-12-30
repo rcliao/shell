@@ -70,24 +70,39 @@ func shQuote(s string) string {
 // pmStart starts a process for a chat session. It returns the text the agent
 // reads.
 func (s *Server) pmStart(req PMRequest) string {
+	s.pmOpMu.Lock()
+	defer s.pmOpMu.Unlock()
+	out, _ := s.pmStartLocked(req)
+	return out
+}
+
+// pmStartLocked is pmStart for callers that hold pmOpMu. ok is false when
+// the process was not started; the text then says why.
+func (s *Server) pmStartLocked(req PMRequest) (text string, ok bool) {
 	if req.Name == "" {
-		return "Error: name is required for pm start"
+		return "Error: name is required for pm start", false
 	}
 	if req.Command == "" {
-		return "Error: cmd is required for pm start"
+		return "Error: cmd is required for pm start", false
+	}
+	if req.NotifyOnExit && req.KeepRunning {
+		return "Error: use notify_on_exit for a job that finishes or keep_running for one that should always run, not both", false
 	}
 	if req.NotifyOnExit {
 		if req.ChatID == 0 {
-			return "Error: notify_on_exit needs a chat to report to; start it from a chat session"
+			return "Error: notify_on_exit needs a chat to report to; start it from a chat session", false
 		}
 		if s.resumeTurn == nil {
-			return "Error: notify_on_exit is not available in this daemon"
+			return "Error: notify_on_exit is not available in this daemon", false
 		}
 	}
 
 	// Refused here, before the watch row of the running process is touched.
 	if cur, ok := s.pmMgr.Get(req.Name); ok && cur.Status == "running" {
-		return fmt.Sprintf("Error starting %q: process %q is already running (pid %d)", req.Name, req.Name, cur.PID)
+		return fmt.Sprintf("Error starting %q: process %q is already running (pid %d)", req.Name, req.Name, cur.PID), false
+	}
+	if err := s.pmEndLeftover(req.Name); err != nil {
+		return fmt.Sprintf("Error starting %q: %s", req.Name, err), false
 	}
 
 	// A stop of an earlier process with this name must not silence this one.
@@ -114,13 +129,22 @@ func (s *Server) pmStart(req PMRequest) string {
 		if req.NotifyOnExit {
 			s.pmWatchRemove(req.Name)
 		}
-		return fmt.Sprintf("Error starting %q: %s", req.Name, err)
+		return fmt.Sprintf("Error starting %q: %s", req.Name, err), false
+	}
+	// A start replaces what an earlier start under this name asked for.
+	if req.KeepRunning {
+		s.pmKeepSet(req, info.PID)
+	} else {
+		s.pmKeepRemove(req.Name)
 	}
 	out := fmt.Sprintf("Process %q started (pid %d): %s", info.Name, info.PID, req.Command)
 	if req.NotifyOnExit {
 		out += "\nWhen it exits you get a turn in this chat with its exit code and last output lines. End your turn; do not poll it, and do not have the job message the chat itself."
 	}
-	return out
+	if req.KeepRunning {
+		out += "\nIt is started again after a daemon restart, until you stop or remove it."
+	}
+	return out, true
 }
 
 // pmExited runs when a notify_on_exit process ends. It gives the agent a turn
@@ -213,21 +237,27 @@ func (s *Server) pmWatchPath() string {
 	return filepath.Join(filepath.Dir(s.sockPath), "pm-watch.json")
 }
 
-func (s *Server) pmWatchLoad() map[string]pmWatch {
-	out := map[string]pmWatch{}
-	data, err := os.ReadFile(s.pmWatchPath())
+func (s *Server) pmWatchLoad() map[string]pmWatch { return loadRows[pmWatch](s.pmWatchPath()) }
+
+func (s *Server) pmWatchSave(m map[string]pmWatch) { saveRows(s.pmWatchPath(), m) }
+
+// loadRows reads a file of named rows; a missing or unreadable one is empty.
+func loadRows[T any](path string) map[string]T {
+	out := map[string]T{}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return out
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		slog.Warn("pm: watch file unreadable, ignored", "error", err)
-		return map[string]pmWatch{}
+		slog.Warn("pm: file unreadable, ignored", "path", path, "error", err)
+		return map[string]T{}
 	}
 	return out
 }
 
-func (s *Server) pmWatchSave(m map[string]pmWatch) {
-	path := s.pmWatchPath()
+// saveRows writes the rows in one step, or removes the file when none are
+// left.
+func saveRows[T any](path string, m map[string]T) {
 	if len(m) == 0 {
 		os.Remove(path)
 		return
@@ -235,11 +265,11 @@ func (s *Server) pmWatchSave(m map[string]pmWatch) {
 	data, _ := json.Marshal(m)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		slog.Warn("pm: cannot save watch file", "error", err)
+		slog.Warn("pm: cannot save file", "path", path, "error", err)
 		return
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		slog.Warn("pm: cannot save watch file", "error", err)
+		slog.Warn("pm: cannot save file", "path", path, "error", err)
 	}
 }
 

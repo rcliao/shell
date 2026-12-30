@@ -94,6 +94,9 @@ type Server struct {
 	pmStopped  sync.Map
 	pmWatchMu  sync.Mutex // guards the pm-watch.json file
 	stopping   atomic.Bool
+	// pmOpMu makes a pm start, stop or remove and its pm-keep.json row one
+	// step. Taken before pmWatchMu; the exit hook never takes it.
+	pmOpMu sync.Mutex
 }
 
 // KillSessionFunc terminates the live CLI subprocess for a chat (all threads
@@ -333,6 +336,7 @@ type PMRequest struct {
 	ChatID       int64 `json:"chat_id"`
 	ThreadID     int64 `json:"message_thread_id"`
 	NotifyOnExit bool  `json:"notify_on_exit"` // start: give the agent a turn when the process exits
+	KeepRunning  bool  `json:"keep_running"`   // start: start it again after a daemon restart
 }
 
 func (s *Server) handlePM(w http.ResponseWriter, r *http.Request) {
@@ -371,9 +375,26 @@ func (s *Server) handlePM(w http.ResponseWriter, r *http.Request) {
 		s.pmStopped.Store(d.Name, struct{}{})
 		defer s.pmStopped.Delete(d.Name)
 	}
+	unkept := false
+	if (d.Action == "stop" || d.Action == "remove") && d.Name != "" {
+		s.pmOpMu.Lock()
+		defer s.pmOpMu.Unlock()
+		// A remove of a running process is refused and changes nothing. A
+		// stop counts even if the process is not running: the agent does
+		// not want it back.
+		if cur, ok := s.pmMgr.Get(d.Name); d.Action == "stop" || !ok || cur.Status != "running" {
+			unkept = s.pmKeepRemove(d.Name)
+		}
+	}
 
 	// Use Background context: PM processes outlive the HTTP request.
 	result := pm.Execute(context.Background(), s.pmMgr, d)
+	if unkept {
+		result += "\nIt will not be started again after a daemon restart."
+	}
+	if d.Action == "list" {
+		result += s.pmKeepNote()
+	}
 	writeJSON(w, map[string]string{"result": result})
 }
 
