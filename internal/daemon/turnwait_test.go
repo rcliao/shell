@@ -13,7 +13,6 @@ import (
 
 	"github.com/rcliao/shell/internal/bridge"
 	"github.com/rcliao/shell/internal/process"
-	"github.com/rcliao/shell/internal/scheduler"
 	"github.com/rcliao/shell/internal/store"
 )
 
@@ -175,28 +174,26 @@ func TestMissedPeerMessageGoesOnTheAgenda(t *testing.T) {
 	}
 }
 
-// The wait does not use up the job's time limit, and the prompt says it is late
-// only after a real wait.
-func TestRunPromptTurn(t *testing.T) {
-	busyErr := func(context.Context, string) (bridge.AgentResponse, error) {
-		return bridge.AgentResponse{}, fmt.Errorf("turn: %w", process.ErrSessionBusy)
-	}
-	looks := 0
-	resp, err := runPromptTurn(context.Background(), testWaiter(5*time.Second), -100, time.Minute,
-		func() bool { looks++; return looks < 10 },
-		func(_ context.Context, note string) (bridge.AgentResponse, error) {
-			return bridge.AgentResponse{Text: "ran" + note}, nil
-		})
-	if err != nil || resp.Text != "ran" {
-		t.Fatalf("resp=%q err=%v", resp.Text, err)
-	}
-	_, err = runPromptTurn(context.Background(), testWaiter(20*time.Millisecond), -100, time.Minute, func() bool { return true }, busyErr)
-	if err == nil || scheduler.IsRetryable(err) {
-		t.Fatalf("err = %v: after the whole wait the job must not wait three times over", err)
-	}
+// A prompt needs two free looks, does not wait for a busy session, and does not
+// start while the daemon stops or another waiting turn has the session.
+func TestFreeForPrompt(t *testing.T) {
+	ctx := context.Background()
 	w := testWaiter(time.Minute)
+	looks := 0
+	if !w.freeForPrompt(ctx, testKey, func() bool { looks++; return false }) || looks != 2 {
+		t.Fatalf("looks = %d, want a free session after two", looks)
+	}
+	looks = 0
+	if w.freeForPrompt(ctx, testKey, func() bool { looks++; return looks == 2 }) {
+		t.Fatal("a person took the session between the looks")
+	}
+	release, ok := w.take(testKey)
+	if !ok || w.freeForPrompt(ctx, testKey, func() bool { return false }) {
+		t.Fatal("another waiting turn has the session")
+	}
+	release()
 	w.stop()
-	if _, err = runPromptTurn(context.Background(), w, -100, time.Minute, func() bool { return true }, busyErr); !errors.Is(err, scheduler.ErrStopping) {
-		t.Fatalf("err = %v, want ErrStopping", err)
+	if w.freeForPrompt(ctx, testKey, func() bool { return false }) {
+		t.Fatal("started while the daemon stops")
 	}
 }

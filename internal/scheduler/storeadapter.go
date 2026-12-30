@@ -168,6 +168,10 @@ func (a *StoreAdapter) FailFire(taskID int64, errMsg string) (bool, error) {
 	return a.s.FailTask(taskID, errMsg)
 }
 
+func (a *StoreAdapter) PutBack(taskID int64, notBefore, keepUntil time.Time) error {
+	return a.s.PutBackTask(taskID, notBefore, keepUntil)
+}
+
 func (a *StoreAdapter) FailPermanent(taskID int64, errMsg string) error {
 	return a.s.FailTaskPermanent(taskID, errMsg)
 }
