@@ -20,6 +20,8 @@ const MAX_PENDING_EVENTS = 200;
 const MAX_EVENT_TEXT = 2000;
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_FILES = 1000;
+const BLOB_KEEP_MS = 24 * 3600 * 1000; // unused bytes stay this long after their last upload
+const BLOB_SWEEP = 5; // unused blobs dropped per upload
 const MAX_ROOM_PEOPLE = 8;
 const MAX_ROOM_MESSAGE = 16 * 1024;
 const MAX_ROOM_RATE = 200; // messages a second from one connection
@@ -195,6 +197,9 @@ export async function verifyLogin(request, env) {
 
 // ---------- pages ----------
 
+const FILE_SQL = "SELECT f.path, f.sha, f.ctype, b.key FROM app_files f LEFT JOIN blobs b ON b.agent = f.agent AND b.sha = f.sha " +
+  "WHERE f.agent = ? AND f.app = ? AND f.path = ?";
+
 async function staticFile(request, env, agent, app, rest) {
   if (request.method !== "GET" && request.method !== "HEAD") return page(405, "Files are read-only.");
   let path;
@@ -205,26 +210,62 @@ async function staticFile(request, env, agent, app, rest) {
   }
   if (path === "" || path.endsWith("/")) path += "index.html";
   if (!validPath(path)) return page(404, "Not found.");
-  let f = await env.DB.prepare("SELECT path, sha, ctype FROM app_files WHERE agent = ? AND app = ? AND path = ?").bind(agent, app, path).first();
+  let f = await env.DB.prepare(FILE_SQL).bind(agent, app, path).first();
   if (!f) {
     // /dir without the slash: serve its index if there is one.
-    f = await env.DB.prepare("SELECT path, sha, ctype FROM app_files WHERE agent = ? AND app = ? AND path = ?").bind(agent, app, path + "/index.html").first();
+    f = await env.DB.prepare(FILE_SQL).bind(agent, app, path + "/index.html").first();
     if (f) return new Response(null, { status: 308, headers: { Location: `/${agent}/${app}/${path}/` } });
     return page(404, "Not found.");
   }
   const headers = baseHeaders({ "Content-Type": f.ctype, "Cache-Control": "no-cache", ETag: `"${f.sha}"` });
   if (request.headers.get("If-None-Match") === `"${f.sha}"`) return new Response(null, { status: 304, headers });
   if (request.method === "HEAD") return new Response(null, { status: 200, headers });
-  const body = await env.FILES.get(fileKey(agent, app, f.path, f.sha), "stream");
+  const body = await env.FILES.get(f.key || oldFileKey(agent, app, f.path, f.sha), "stream");
   if (!body) return page(404, "Not found.");
   return new Response(body, { status: 200, headers });
 }
 
-// fileKey names a file's bytes in the KV store. The content hash is part of
-// the key, so a key's value never changes: KV may serve an old value of a
-// changed key for a while, and a page must never get old bytes under a new
-// version's cache tag.
-function fileKey(agent, app, path, sha) {
+// storeBlob makes sure the agent's bytes with this hash are in the KV store,
+// once for all of its apps: KV's free plan allows 1000 writes a day, and most
+// apps hold copies of the same files. Blobs are not shared between agents,
+// because the hash is the daemon's word and is not checked here.
+//
+// Each stored copy gets a key of its own, never used again. So a key's value
+// never changes (KV may serve an old value for a while), and a late delete of
+// dropped bytes cannot hit the same bytes uploaded anew.
+async function storeBlob(env, agent, sha, buf) {
+  const now = nowMs(env);
+  // Touching the row also keeps the sweep away until the file's row is in.
+  const have = await env.DB.prepare("UPDATE blobs SET used_at = ? WHERE agent = ? AND sha = ? RETURNING key").bind(now, agent, sha).first();
+  if (have) return;
+  const key = `${agent}/_blob/${sha}@${crypto.randomUUID()}`;
+  await env.FILES.put(key, buf);
+  const row = await env.DB.prepare(
+    "INSERT INTO blobs (agent, sha, key, used_at) VALUES (?, ?, ?, ?) ON CONFLICT(agent, sha) DO UPDATE SET used_at = excluded.used_at RETURNING key",
+  ).bind(agent, sha, key, now).first();
+  // Another upload of the same bytes got there first.
+  if (row.key !== key) await dropKeys(env, [key]);
+}
+
+// sweepBlobs drops a few of the agent's blobs that no file uses any more.
+async function sweepBlobs(env, agent) {
+  const rs = await env.DB.prepare(
+    "DELETE FROM blobs WHERE agent = ?1 AND sha IN (SELECT b.sha FROM blobs b WHERE b.agent = ?1 AND b.used_at < ?2 " +
+    "AND NOT EXISTS (SELECT 1 FROM app_files f WHERE f.agent = b.agent AND f.sha = b.sha) LIMIT ?3) RETURNING key",
+  ).bind(agent, nowMs(env) - BLOB_KEEP_MS, BLOB_SWEEP).all();
+  await dropKeys(env, (rs.results || []).map((b) => b.key));
+}
+
+// dropKeys deletes stored bytes nothing points at. A failure (the free plan
+// also limits deletes) leaves unreachable bytes, and must not fail the call.
+async function dropKeys(env, keys) {
+  const done = await Promise.allSettled(keys.map((k) => env.FILES.delete(k)));
+  for (const d of done) if (d.status === "rejected") console.error("apps host: bytes not deleted:", d.reason);
+}
+
+// oldFileKey is where a file's bytes were kept before blobs: one copy per
+// app. Files move to blobs as they are uploaded again.
+function oldFileKey(agent, app, path, sha) {
   return `${agent}/${app}/${path}@${sha}`;
 }
 
@@ -546,7 +587,7 @@ async function deleteApp(env, agent, app) {
     env.DB.prepare("DELETE FROM app_events WHERE agent = ? AND app = ?").bind(agent, app),
     env.DB.prepare("DELETE FROM apps WHERE agent = ? AND name = ?").bind(agent, app),
   ]);
-  await Promise.all((rs.results || []).map((f) => env.FILES.delete(fileKey(agent, app, f.path, f.sha))));
+  await dropKeys(env, (rs.results || []).map((f) => oldFileKey(agent, app, f.path, f.sha)));
   return json(200, { ok: true });
 }
 
@@ -576,18 +617,19 @@ async function adminFiles(request, env, agent, app, segs) {
     const sha = (request.headers.get("X-Content-Sha256") || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(sha)) return json(400, { error: "send X-Content-Sha256: the file's SHA-256 in hex" });
     const ctype = contentType(path);
-    await env.FILES.put(fileKey(agent, app, path, sha), buf);
+    await storeBlob(env, agent, sha, buf);
     await env.DB.prepare(
       "INSERT INTO app_files (agent, app, path, sha, size, ctype) VALUES (?, ?, ?, ?, ?, ?) " +
       "ON CONFLICT(agent, app, path) DO UPDATE SET sha = excluded.sha, size = excluded.size, ctype = excluded.ctype",
     ).bind(agent, app, path, sha, buf.byteLength, ctype).run();
-    if (known && known.sha !== sha) await env.FILES.delete(fileKey(agent, app, path, known.sha));
+    if (known) await dropKeys(env, [oldFileKey(agent, app, path, known.sha)]);
+    await sweepBlobs(env, agent);
     return json(200, { ok: true, sha });
   }
   if (m === "DELETE") {
     const old = await env.DB.prepare("SELECT sha FROM app_files WHERE agent = ? AND app = ? AND path = ?").bind(agent, app, path).first();
     await env.DB.prepare("DELETE FROM app_files WHERE agent = ? AND app = ? AND path = ?").bind(agent, app, path).run();
-    if (old) await env.FILES.delete(fileKey(agent, app, path, old.sha));
+    if (old) await dropKeys(env, [oldFileKey(agent, app, path, old.sha)]);
     return json(200, { ok: true });
   }
   return json(405, { error: "use GET on files, PUT or DELETE on a file" });

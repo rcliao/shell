@@ -14,3 +14,6 @@ login. Design: `docs/DESIGN-AGENT-APPS.md`. Owner setup: `docs/APPS-SETUP.md`.
 ```bash
 node --test cloud/apps-host/test/worker.test.mjs     # needs Node 22.5 or later
 ```
+
+When `schema.sql` changed, apply it before deploying the Worker: a Worker that
+looks for a missing table serves no pages.

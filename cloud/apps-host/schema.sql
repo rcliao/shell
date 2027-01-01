@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS app_files (
   ctype TEXT NOT NULL,
   PRIMARY KEY (agent, app, path)
 );
+-- The bytes of files, stored once per agent however many apps hold them.
+CREATE TABLE IF NOT EXISTS blobs (
+  agent   TEXT NOT NULL,
+  sha     TEXT NOT NULL,
+  key     TEXT NOT NULL,          -- the KV key that holds them
+  used_at INTEGER NOT NULL,       -- ms, last upload of these bytes
+  PRIMARY KEY (agent, sha)
+);
+CREATE INDEX IF NOT EXISTS idx_app_files_sha ON app_files(agent, sha);
 CREATE TABLE IF NOT EXISTS app_data (
   agent      TEXT NOT NULL,
   app        TEXT NOT NULL,

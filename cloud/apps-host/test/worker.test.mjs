@@ -255,13 +255,9 @@ test("admin side: files, listing and removal", async () => {
   assert.equal(r.data.files[1].size, 19);
   assert.equal(r.data.files[1].sha, sha(file("<h1>hello home</h1>")));
   assert.equal((await call("PUT", "/_admin/one/apps/hello/files/x.txt", { Authorization: "Bearer " + ADMIN }, "x")).status, 400, "no hash");
-  // A new version replaces the bytes; the old version's are dropped.
-  const before = env.FILES.map.size;
   assert.equal((await adm("PUT", "/apps/hello/files/app.js", file("console.log(2)"))).status, 200);
-  assert.equal(env.FILES.map.size, before);
   assert.equal((await call("GET", "/one/hello/app.js", as("one@example.com"))).text, "console.log(2)");
   assert.equal((await adm("DELETE", "/apps/hello/files/app.js")).status, 200);
-  assert.equal(env.FILES.map.size, before - 1);
   assert.equal((await call("GET", "/one/hello/app.js", as("one@example.com"))).status, 404);
   assert.equal((await adm("GET", "/apps/nothing/files")).status, 404);
   assert.equal((await adm("GET", "/apps")).data.apps[0].name, "hello");
@@ -270,10 +266,76 @@ test("admin side: files, listing and removal", async () => {
   await call("POST", "/one/hello/_shell/event", { ...as("one@example.com"), ...JSONCT }, '{"kind":"x"}');
   assert.equal((await adm("DELETE", "/apps/hello")).status, 200);
   assert.equal((await call("GET", "/one/hello/", as("one@example.com"))).status, 404);
-  assert.equal(env.FILES.map.size, 0, "files are deleted from storage");
   assert.equal((await adm("GET", "/events")).data.events.length, 0);
   await adm("PUT", "/apps/hello", {});
   assert.equal((await adm("GET", "/apps/hello/data")).data.items.length, 0, "a new app of the same name does not inherit data");
+});
+
+test("files: the same bytes are stored once per agent, and dropped when unused", async () => {
+  await setup();
+  const lib = file("a shared library");
+  const two = (method, path, body) => call(method, "/_admin/two" + path, { Authorization: "Bearer another-admin-token-0123456789abcdef",
+    ...(body instanceof Uint8Array ? { "X-Content-Sha256": sha(body) } : JSONCT) }, body instanceof Uint8Array ? body : body && JSON.stringify(body));
+  let puts = 0;
+  const put = env.FILES.put;
+  env.FILES.put = async (...a) => { puts++; return put(...a); };
+  await adm("PUT", "/apps/other", {});
+  for (const p of ["/apps/hello/files/lib.js", "/apps/other/files/lib.js", "/apps/other/files/copy.js"]) assert.equal((await adm("PUT", p, lib)).status, 200);
+  assert.equal(puts, 1, "one write for three files");
+  await two("PUT", "/apps/mine", {});
+  assert.equal((await two("PUT", "/apps/mine/files/lib.js", lib)).status, 200);
+  assert.equal(puts, 2, "another agent keeps its own copy");
+
+  const size = env.FILES.map.size;
+  const day = 25 * 3600;
+  const get = (p) => call("GET", "/one/" + p, as("one@example.com"));
+  // One app goes; the other still uses the bytes, however old they are.
+  await adm("DELETE", "/apps/hello/files/lib.js");
+  await adm("DELETE", "/apps/other/files/copy.js");
+  nowSec += day;
+  await adm("PUT", "/apps/hello/files/app.js", file("console.log(1)"));
+  assert.equal(env.FILES.map.size, size);
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM blobs WHERE agent = 'one' AND sha = ?").get(sha(lib)).n, 1);
+  // Unused, but uploaded less than a day ago: kept. After that: dropped.
+  await adm("PUT", "/apps/other/files/lib.js", lib);
+  await adm("DELETE", "/apps/other/files/lib.js");
+  await adm("PUT", "/apps/hello/files/app.js", file("console.log(1)"));
+  assert.equal(env.FILES.map.size, size);
+  nowSec += day;
+  await adm("PUT", "/apps/hello/files/app.js", file("console.log(1)"));
+  assert.equal(env.FILES.map.size, size - 1);
+  assert.ok([...env.FILES.map.keys()].some((k) => k.startsWith("two/_blob/" + sha(lib))), "the other agent's copy stays");
+  // And it can come back.
+  await adm("PUT", "/apps/hello/files/lib.js", lib);
+  nowSec = Math.floor(Date.now() / 1000);
+  assert.equal((await get("hello/lib.js")).text, "a shared library");
+});
+
+test("files: two uploads of the same bytes at once leave one copy", async () => {
+  await setup();
+  const size = env.FILES.map.size;
+  const lib = file("both at once");
+  const rs = await Promise.all(["a.js", "b.js"].map((p) => adm("PUT", "/apps/hello/files/" + p, lib)));
+  assert.deepEqual(rs.map((r) => r.status), [200, 200]);
+  assert.equal(env.FILES.map.size, size + 1);
+});
+
+test("files: published before blobs, still served, and moved on the next upload", async () => {
+  await setup();
+  const old = file("old layout");
+  const key = `one/hello/old.js@${sha(old)}`;
+  await env.FILES.put(key, old);
+  env.DB.raw.prepare("INSERT INTO app_files VALUES ('one', 'hello', 'old.js', ?, ?, 'text/javascript')").run(sha(old), old.length);
+  const get = () => call("GET", "/one/hello/old.js", as("one@example.com"));
+  assert.equal((await get()).text, "old layout");
+  assert.equal((await adm("PUT", "/apps/hello/files/old.js", old)).status, 200);
+  assert.ok(!env.FILES.map.has(key), "the old copy is gone");
+  assert.equal((await get()).text, "old layout");
+  // A delete that fails, as on a spent daily limit, does not fail the upload.
+  env.FILES.delete = async () => { throw new Error("429"); };
+  const err = console.error; console.error = () => {};
+  try { assert.equal((await adm("PUT", "/apps/hello/files/old.js", file("new"))).status, 200); } finally { console.error = err; }
+  assert.equal((await get()).text, "new");
 });
 
 const WS = { Upgrade: "websocket", Origin: H };
