@@ -11,6 +11,7 @@
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const KEY_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const KIND_RE = /^[a-z0-9_-]{1,32}$/;
+const ROOM_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const PATH_RE = /^[A-Za-z0-9._ ()@+,=~/-]{1,300}$/;
 
 const MAX_VALUE = 64 * 1024;
@@ -19,6 +20,9 @@ const MAX_PENDING_EVENTS = 200;
 const MAX_EVENT_TEXT = 2000;
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_FILES = 1000;
+const MAX_ROOM_PEOPLE = 8;
+const MAX_ROOM_MESSAGE = 16 * 1024;
+const MAX_ROOM_RATE = 200; // messages a second from one connection
 const KEY_REFETCH_GAP_MS = 60_000;
 const KEY_RETRY_AFTER_FAILURE_MS = 5_000;
 
@@ -76,9 +80,18 @@ export async function handle(request, env) {
 // "same-site", so the login cookie rides along with a request they start; the
 // host has to refuse those itself. Reads pass: the browser keeps their
 // responses from other origins. No header at all means not a browser page.
+// A WebSocket is not covered by that: any site may open one and read from it,
+// with the visitor's cookie. Browsers always name the page in Origin there, so
+// it must be present and be this host.
 function crossSite(request, url) {
-  const safe = request.method === "GET" || request.method === "HEAD";
-  if (safe && !request.headers.get("Upgrade")) return false;
+  if (request.headers.get("Upgrade")) {
+    try {
+      return new URL(request.headers.get("Origin")).host.toLowerCase() !== url.host.toLowerCase();
+    } catch {
+      return true;
+    }
+  }
+  if (request.method === "GET" || request.method === "HEAD") return false;
   const site = request.headers.get("Sec-Fetch-Site");
   if (site) return site !== "same-origin" && site !== "none";
   const origin = request.headers.get("Origin");
@@ -242,7 +255,23 @@ async function platform(request, env, url, agent, app, person, rest) {
     if (!ev || typeof ev !== "object") return json(400, { error: 'the body must be {"kind": "...", "text": "..."}' });
     return addEvent(env, agent, app, person, ev.kind, ev.text === undefined ? "" : ev.text);
   }
-  return json(404, { error: "unknown platform call; there are whoami, data, data/<key> and event" });
+  if (call.startsWith("room/")) return room(request, env, url, agent, app, person, call.slice(5));
+  return json(404, { error: "unknown platform call; there are whoami, data, data/<key>, event and room/<id>" });
+}
+
+// room connects a page to the others in the same room of the same app. The
+// room's name carries the agent and the app, so no page reaches another app's
+// room by its id.
+function room(request, env, url, agent, app, person, id) {
+  if (!env.ROOMS) return json(503, { error: "rooms are not set up on this host" });
+  if (!ROOM_RE.test(id)) return json(400, { error: "a room id is 8-64 letters, digits, _ and -" });
+  if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json(426, { error: "open this address as a WebSocket" });
+  const asked = parseInt(url.searchParams.get("max") || "", 10) || MAX_ROOM_PEOPLE;
+  const max = Math.min(Math.max(asked, 2), MAX_ROOM_PEOPLE);
+  const to = new URL("https://room/");
+  to.searchParams.set("by", person);
+  to.searchParams.set("max", String(max));
+  return env.ROOMS.get(env.ROOMS.idFromName(`${agent}/${app}/${id}`)).fetch(new Request(to, { headers: { Upgrade: "websocket" } }));
 }
 
 function decodeKey(raw) {
@@ -318,6 +347,95 @@ async function readJSON(request, limit) {
     return { value: JSON.parse(new TextDecoder().decode(buf)) };
   } catch {
     return { status: 400, error: "the body must be JSON" };
+  }
+}
+
+// ---------- rooms ----------
+
+// Room is the Durable Object behind one room: it passes each text message to
+// everyone else in it and stores nothing. The host itself says who is there,
+// in a message no page can forge, because a page's message that starts the
+// same way is dropped:
+//
+//   {"_room": {"event": "join" | "leave", "by": "<person>", "people": ["…"]}}
+//
+// The sockets are accepted for hibernation, so a room where nobody speaks
+// costs no running time.
+const ROOM_PREFIX = '{"_room"';
+
+export class Room {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.rates = new WeakMap();
+  }
+
+  async fetch(request) {
+    const q = new URL(request.url).searchParams;
+    const [client, server] = Object.values(new WebSocketPair());
+    this.enter(server, q.get("by"), Number(q.get("max")));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  enter(ws, by, max) {
+    const full = this.others(ws).length >= max;
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({ by, in: !full });
+    // Refused after accepting: a page cannot read the status of a WebSocket
+    // that never opened, but it can read a close code.
+    if (full) return ws.close(4001, "full");
+    this.announce("join", by, this.others(null));
+  }
+
+  // others lists the open connections that are in the room, without ws.
+  others(ws) {
+    return this.ctx.getWebSockets().filter((o) => o !== ws && o.readyState === 1 && o.deserializeAttachment()?.in);
+  }
+
+  announce(event, by, list) {
+    const text = JSON.stringify({ _room: { event, by, people: list.map((o) => o.deserializeAttachment().by) } });
+    this.pass(text, list);
+  }
+
+  pass(text, list) {
+    for (const o of list) {
+      try {
+        o.send(text);
+      } catch {
+        // it is closing; its own close event tells the others
+      }
+    }
+  }
+
+  webSocketMessage(ws, msg) {
+    if (!ws.deserializeAttachment()?.in) return;
+    if (typeof msg !== "string") return ws.close(1003, "text only");
+    if (msg.length > MAX_ROOM_MESSAGE) return ws.close(1009, "message too big");
+    const now = Date.now();
+    let r = this.rates.get(ws);
+    if (!r || now - r.since >= 1000) this.rates.set(ws, (r = { since: now, n: 0 }));
+    if (++r.n > MAX_ROOM_RATE) return ws.close(1008, "too many messages");
+    if (msg.startsWith(ROOM_PREFIX)) return;
+    this.pass(msg, this.others(ws));
+  }
+
+  webSocketClose(ws) {
+    this.gone(ws);
+  }
+
+  webSocketError(ws) {
+    this.gone(ws);
+  }
+
+  gone(ws) {
+    const a = ws.deserializeAttachment();
+    if (!a?.in) return;
+    ws.serializeAttachment({ ...a, in: false });
+    try {
+      ws.close(1000);
+    } catch {
+      // already closed
+    }
+    this.announce("leave", a.by, this.others(ws));
   }
 }
 

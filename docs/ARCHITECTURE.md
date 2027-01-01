@@ -443,7 +443,8 @@ agent's config.
 
 ```
 person → Cloudflare login → apps host (a Worker)  https://apps.example.com/<agent>/<app>/…
-                              ├─ /<agent>/<app>/_shell/…   whoami, shared data, events (D1)
+                              ├─ /<agent>/<app>/_shell/…   whoami, shared data, events (D1),
+                              │                            rooms: live messages (a Durable Object)
                               └─ /<agent>/<app>/…          the app's files (KV)
 daemon → apps host            /_admin/<agent>/…  with the agent's token: publish, read data, fetch events
 ```
