@@ -71,7 +71,7 @@ flowchart LR
 |---|---|
 | Host `people` (agent, subject, person) | Who may open an agent's apps and what apps call them. Sent by the daemon from its config at each start and deploy, so the config stays the one place to edit |
 | Host `apps` (agent, name, viewers, wanted) | What the host serves and to whom |
-| Host `app_files` (agent, app, path, sha, size, ctype), bytes in a KV namespace keyed by path and `sha` | The published copy. `sha` lets a redeploy skip unchanged files. A key's bytes never change, so KV's delay in showing a changed value cannot serve old bytes as new. KV over R2: R2 has to be enabled on the account with a payment method |
+| Host `app_files` (agent, app, path, sha, size, ctype), bytes in a KV namespace, found through `blobs` (agent, sha, key, used_at) | The published copy. `sha` lets a redeploy skip unchanged files. The same bytes are stored once per agent, for all its apps, because the free plan allows 1000 KV writes a day; agents do not share, since the host does not check the hash. An upload also drops a few blobs no file has used for a day. Files published before `blobs` stay under a key per app until uploaded again. A key's bytes never change, so KV's delay in showing a changed value cannot serve old bytes as new. KV over R2: R2 has to be enabled on the account with a payment method |
 | Host `app_data` (agent, app, key, value, by, updated_at) | Shared state. `by` is the validated person, or `agent` |
 | Host `app_events` (id, uid, agent, app, by, kind, text) | Events not yet fetched. `uid` never repeats, even if the database is rebuilt |
 | Daemon `apps` (name, dir, static, viewers, chat_id, thread_id (real), wanted) | Which folder owns a name and where its events are reported |
@@ -126,7 +126,7 @@ Not in this design: a server per app, versions and rollback of an app, public (n
 
 Not verified yet:
 
-- Free-plan limits of Workers, D1 and KV against this use (assumption: far below them at family scale; KV's free plan allows 1000 writes a day, which bounds how many files can be uploaded in a day).
+- Free-plan limits of Workers, D1 and KV against this use (assumption: far below them at family scale, except KV's 1000 writes a day, which bounds how many new files can be uploaded: 577 were used by 13:23 PST on 2027-01-01, before files were shared between apps).
 - The live path through the real login (Done, last item).
 - Whether removing an app with hundreds of files stays within the Free plan's limits on a Worker (one storage call per file), and whether a 20 MB upload fits its CPU allowance.
 
