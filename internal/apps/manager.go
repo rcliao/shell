@@ -81,6 +81,7 @@ type DeployResult struct {
 	URL       string
 	Redeploy  bool
 	Moved     bool // event reports now go to another chat or thread than before
+	KeptChat  bool // deployed without a chat: event reports stay where they were
 	Uploaded  int  // files sent because they were new or changed
 	Unchanged int
 	Removed   int  // files the host had that the folder no longer has
@@ -92,14 +93,14 @@ type DeployResult struct {
 // makes the host's files equal to the static folder. When it fails after the
 // app was registered, the result names the app and the error says what is
 // incomplete; deploying again finishes the job.
+//
+// Event reports go to chatID and threadID. With chatID 0 (a background turn)
+// an app that is already published keeps the chat it has.
 func (m *Manager) Deploy(ctx context.Context, dir string, chatID, threadID int64) (DeployResult, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 
 	var res DeployResult
-	if chatID == 0 {
-		return res, errors.New("an app needs a chat to report to; this turn has none")
-	}
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) {
 		return res, fmt.Errorf("dir must be an absolute path, got %q", dir)
@@ -124,6 +125,15 @@ func (m *Manager) Deploy(ctx context.Context, dir string, chatID, threadID int64
 	}
 	if existing != nil && existing.Dir != dir {
 		return res, fmt.Errorf("%w: %q belongs to %s; pick another name, or remove that app first", ErrNameTaken, man.Name, existing.Dir)
+	}
+	if chatID == 0 {
+		// A background turn has no chat of its own. An app that is already
+		// published goes on reporting where it did; a new one has nowhere to.
+		if existing == nil || existing.ChatID == 0 {
+			return res, errors.New("a new app needs a chat to report its events to, and this turn has none; deploy it once from a chat")
+		}
+		chatID, threadID = existing.ChatID, existing.ThreadID
+		res.KeptChat = true
 	}
 	root, err := StaticRoot(dir, man.Static)
 	if err != nil {

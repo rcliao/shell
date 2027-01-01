@@ -109,6 +109,38 @@ func TestAppToolLifecycle(t *testing.T) {
 	}
 }
 
+// A background turn (chat 0) may update a published app. Its events keep
+// going to the chat and thread it was deployed from.
+func TestAppRedeployWithoutChatKeepsItsChat(t *testing.T) {
+	h := appstest.Start(t)
+	s := newAppServer(t, h.URL)
+	dir := appFolder(t, `{"name": "hello", "static": "site"}`)
+
+	if code, text := callApp(t, s, AppRequest{Action: "deploy", Dir: dir, ChatID: 42, ThreadID: 7}); code != 200 {
+		t.Fatalf("first deploy = %d %q", code, text)
+	}
+	os.WriteFile(filepath.Join(dir, "site", "index.html"), []byte("<h1>second</h1>"), 0o644)
+	code, text := callApp(t, s, AppRequest{Action: "deploy", Dir: dir})
+	if code != 200 || !strings.Contains(text, "1 files uploaded") || !strings.Contains(text, "still go to the chat") {
+		t.Fatalf("redeploy without a chat = %d %q", code, text)
+	}
+	if _, body := h.Do(t, "one@example.com", "GET", "/one/hello/", ""); !strings.Contains(body, "second") {
+		t.Errorf("page after the redeploy = %q", body)
+	}
+	app, err := s.store.GetApp("hello")
+	if err != nil || app == nil {
+		t.Fatalf("GetApp = %v, %v", app, err)
+	}
+	if app.ChatID != 42 || app.ThreadID != 7 {
+		t.Errorf("app reports to chat %d thread %d, want 42 and 7", app.ChatID, app.ThreadID)
+	}
+
+	// Another folder still can't take the name, chat or not.
+	if code, _ := callApp(t, s, AppRequest{Action: "deploy", Dir: appFolder(t, `{"name": "hello", "static": "site"}`)}); code != 409 {
+		t.Errorf("same name from another folder without a chat = %d, want 409", code)
+	}
+}
+
 func TestAppToolErrors(t *testing.T) {
 	h := appstest.Start(t)
 	s := newAppServer(t, h.URL)
