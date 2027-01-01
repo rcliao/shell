@@ -661,7 +661,8 @@ func registerAppTool(server *gomcp.Server, client *rpcClient) {
 		Name: "shell_app",
 		Description: "Publish a static web app for the family at a stable link that opens only after their login and stays up when this machine is off. " +
 			"deploy uploads the folder that holds app.json; pages use built-in calls for who is viewing, shared storage and telling you what happened. " +
-			"When someone acts on a page that posts events you get an \"[App … events …]\" turn in the chat that deployed it.",
+			"When someone acts on a page that posts events you get an \"[App … events …]\" turn in the chat that deployed it. " +
+			"A turn without a chat (chat 0) can update a published app, which keeps its chat; a new app needs a chat.",
 		InputSchema: schema([]string{"action"}, map[string]map[string]any{
 			"action": prop("string", "deploy (publish or update, needs dir), list, stop (take offline, keep everything), start, remove (delete the published app, its stored data and unreported events; local files stay), data_list, data_get, data_put, data_delete (the app's shared storage)"),
 			"dir":    prop("string", "Absolute path of the folder that holds app.json (deploy)"),
@@ -681,9 +682,6 @@ func registerAppTool(server *gomcp.Server, client *rpcClient) {
 			return errResult(err.Error()), nil
 		}
 		chat := currentChatID()
-		if p.Action == "deploy" && chat == 0 {
-			return errResult("shell_app deploy needs a chat to report page events to; this turn has none"), nil
-		}
 		thread, _ := strconv.ParseInt(os.Getenv("SHELL_MESSAGE_THREAD_ID"), 10, 64)
 		// A deploy uploads files; a large app on a slow link takes minutes.
 		limit := 60 * time.Second

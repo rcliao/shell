@@ -457,8 +457,9 @@ daemon → apps host            /_admin/<agent>/…  with the agent's token: pub
 - **App folder.** `app.json` names the app, its `static` folder and optional
   `viewers`. `shell_app(action="deploy", dir=…)` uploads the files that are
   new or changed, deletes the ones that are gone, and records the app in the
-  `apps` table with the chat and real thread it came from. There is no
-  backend process: `backend` in `app.json` is refused. Symlinks are refused
+  `apps` table with the chat and real thread it came from. A turn without a chat can
+  update a published app, which keeps its chat and thread; a new app needs a
+  chat. There is no backend process: `backend` in `app.json` is refused. Symlinks are refused
   and dotfiles left out at upload.
 - **Nothing listens here.** The daemon only makes outbound requests, so
   there is no tunnel to keep alive and a restart changes nothing a visitor

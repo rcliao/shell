@@ -166,6 +166,10 @@ func deployText(res apps.DeployResult, err error) string {
 	if res.Moved {
 		sb.WriteString("Reports of what people do on its pages now come to THIS chat. ")
 	}
+	if res.KeptChat {
+		sb.WriteString("Event reports still go to the chat it was deployed from before.")
+		return sb.String()
+	}
 	sb.WriteString("You get a turn here (\"[App … events …]\") when someone acts on a page that posts events.")
 	return sb.String()
 }
